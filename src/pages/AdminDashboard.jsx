@@ -43,6 +43,11 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
   const saveOverride = (id, patch) => {
     const next = { ...overrides, [id]: { ...(overrides[id] || {}), ...patch } };
     setOverrides(next); writeJson('perpuskita-catalog-overrides', next); onToast('Kontrol buku disimpan');
+    import('../services/supabase.js').then(async ({ supabase }) => {
+      if (!supabase) return;
+      const o = next[id] || {};
+      await supabase.from('catalog_overrides').upsert({ book_id: String(id), price: o.price ?? null, discount: o.discount || 0, hidden: !!o.hidden });
+    }).catch(() => {});
   };
   const [loginHistory] = useState(() => readJson(LOGIN_HISTORY_KEY, []));
 

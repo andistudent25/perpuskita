@@ -52,6 +52,16 @@ export default function ProductsPage({ onOpenBook, onToast, onNavigate }) {
 
   useEffect(() => {
     load();
+    import('../services/supabase.js').then(async ({ supabase }) => {
+      if (!supabase) return;
+      const { data } = await supabase.from('catalog_overrides').select('*');
+      if (data?.length) {
+        const map = {};
+        data.forEach((d) => { map[d.book_id] = { price: d.price, discount: d.discount, hidden: d.hidden }; });
+        writeJson('perpuskita-catalog-overrides', { ...readJson('perpuskita-catalog-overrides', {}), ...map });
+        load();
+      }
+    }).catch(() => {});
   }, [load]);
 
   // Buku hasil upload user/admin (koleksi lokal) ikut tampil di Produk,
