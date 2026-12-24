@@ -3,7 +3,7 @@
 // untuk user dan admin. Setelah masuk, diarahkan ke dashboard
 // sesuai peran akunnya.
 // ============================================================
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext.jsx';
 
 export default function AuthPage({ mode, onNavigate, onToast }) {
