@@ -39,10 +39,7 @@ export default function AboutPage() {
 
       <h2>Coba di HP Kamu</h2>
       <p>
-        Pindai QR ini untuk membuka PerpusKita di HP. Setelah ter-deploy,
-        QR ini otomatis menunjuk ke alamat website resminya — cocok
-        ditampilkan saat presentasi supaya dosen dan teman sekelas bisa
-        mencoba langsung.
+        Scan QR ini buat buka PerpusKita dari HP kamu.
       </p>
       <p className="center">
         <img
