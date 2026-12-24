@@ -28,7 +28,7 @@ export default function AuthPage({ mode, onNavigate, onToast }) {
     const render = () => window.turnstile?.render(captchaRef.current, { sitekey: key, callback: (t) => { window.__captchaToken = t; } });
     if (window.turnstile) render();
     else { const sc = document.createElement('script'); sc.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js'; sc.onload = render; document.head.appendChild(sc); }
-  }, []);
+  }, [forgot, tab]);
   useEffect(() => { if (!otpStep || resendIn <= 0) return; const t = setTimeout(() => setResendIn(resendIn - 1), 1000); return () => clearTimeout(t); }, [otpStep, resendIn]);
   const [caps, setCaps] = useState(false);
   const pwScore = [form.password.length >= 8, /[A-Za-z]/.test(form.password), /\d/.test(form.password), /[^A-Za-z0-9]/.test(form.password)].filter(Boolean).length;
@@ -215,7 +215,7 @@ export default function AuthPage({ mode, onNavigate, onToast }) {
               try {
                 const { supabase } = await import('../services/supabase.js');
                 if (!otpSent) {
-                  const { error } = await supabase.auth.resetPasswordForEmail(form.email.trim().toLowerCase());
+                  const { error } = await supabase.auth.resetPasswordForEmail(form.email.trim().toLowerCase(), { captchaToken: window.__captchaToken || undefined });
                   if (error) throw new Error(error.message);
                   setOtpSent('sent');
                   onToast(`Kode OTP terkirim ke ${form.email}. Periksa Gmail kamu.`);
@@ -253,6 +253,7 @@ export default function AuthPage({ mode, onNavigate, onToast }) {
               </>
             )}
             {error && <p className="auth-error">{error}</p>}
+            <div ref={captchaRef} className="center" />
             <button type="submit" className="btn btn-primary auth-submit">
               {otpSent ? 'Ganti Kata Sandi' : 'Kirim Kode OTP'}
             </button>
