@@ -56,7 +56,7 @@ export function AuthProvider({ children }) {
       }
       const { data, error } = await supabase.auth.signUp({
         email: email.trim().toLowerCase(), password,
-        options: { data: { name: name.trim() } },
+        options: { data: { name: name.trim() }, captchaToken: window.__captchaToken || undefined },
       });
       if (error) throw new Error(error.message);
       if (data.user) {
@@ -96,6 +96,7 @@ export function AuthProvider({ children }) {
     if (supabase && !email.endsWith('@perpuskita.id')) {
       const { data, error } = await supabase.auth.signInWithPassword({
         email: email.trim().toLowerCase(), password,
+        options: { captchaToken: window.__captchaToken || undefined },
       });
       if (error) throw new Error('Email atau kata sandi salah.');
       const { data: profile } = await supabase.from('profiles')

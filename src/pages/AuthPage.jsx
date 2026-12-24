@@ -21,6 +21,14 @@ export default function AuthPage({ mode, onNavigate, onToast }) {
   const [otpStep, setOtpStep] = useState(null);
   const [otpCode, setOtpCode] = useState('');
   const [resendIn, setResendIn] = useState(60);
+  const captchaRef = useRef(null);
+  useEffect(() => {
+    const key = import.meta.env.VITE_TURNSTILE_SITE_KEY;
+    if (!key || !captchaRef.current) return;
+    const render = () => window.turnstile?.render(captchaRef.current, { sitekey: key, callback: (t) => { window.__captchaToken = t; } });
+    if (window.turnstile) render();
+    else { const sc = document.createElement('script'); sc.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js'; sc.onload = render; document.head.appendChild(sc); }
+  }, []);
   useEffect(() => { if (!otpStep || resendIn <= 0) return; const t = setTimeout(() => setResendIn(resendIn - 1), 1000); return () => clearTimeout(t); }, [otpStep, resendIn]);
   const [caps, setCaps] = useState(false);
   const pwScore = [form.password.length >= 8, /[A-Za-z]/.test(form.password), /\d/.test(form.password), /[^A-Za-z0-9]/.test(form.password)].filter(Boolean).length;
@@ -172,7 +180,8 @@ export default function AuthPage({ mode, onNavigate, onToast }) {
             </div>
           )}
           {error && <p className="auth-error">{error}</p>}
-          <button
+          <div ref={captchaRef} className="center" />
+            <button
             type="submit"
             className={`btn btn-primary auth-submit ${loading ? 'auth-loading' : ''}`}
             disabled={loading}
