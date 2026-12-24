@@ -12,9 +12,7 @@ createRoot(document.getElementById('root')).render(
   </StrictMode>,
 );
 
-// PWA: daftarkan service worker hanya di build produksi.
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
-  });
+// Service worker lama dimatikan: chunk lama bikin layar hitam sesudah deploy.
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.getRegistrations().then((rs) => rs.forEach((r) => r.unregister()));
 }
