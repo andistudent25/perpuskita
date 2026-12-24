@@ -33,6 +33,17 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
   const [newCategory, setNewCategory] = useState('');
   const [showNotif, setShowNotif] = useState(false);
   const [detailUsulan, setDetailUsulan] = useState(null);
+  const [catalog, setCatalog] = useState([]);
+  const [overrides, setOverrides] = useState(() => readJson('perpuskita-catalog-overrides', {}));
+  useEffect(() => {
+    import('../services/api.js').then(({ fetchBooksBySubject }) =>
+      Promise.all(['programming','science','history','fiction','business','art'].map((c) => fetchBooksBySubject(c).catch(() => [])))
+        .then((all) => setCatalog(all.flat().slice(0, 60))));
+  }, []);
+  const saveOverride = (id, patch) => {
+    const next = { ...overrides, [id]: { ...(overrides[id] || {}), ...patch } };
+    setOverrides(next); writeJson('perpuskita-catalog-overrides', next); onToast('Kontrol buku disimpan');
+  };
   const [loginHistory] = useState(() => readJson(LOGIN_HISTORY_KEY, []));
 
   // Usulan dari database Supabase digabung ke daftar admin.
@@ -391,7 +402,25 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
               Di bawah ini buku koleksi lokal yang diunggah admin/pengguna ({books.length} buku)
               dan bisa ditambah, diubah, atau dihapus.
             </p>
-            <p className="admin-sub">Tambah, edit, dan hapus buku koleksi.</p>
+            <p className="admin-sub">Kontrol penuh katalog publik ({catalog.length} buku tampil): atur harga, diskon, draft (sembunyikan), atau posting kembali.</p>
+            <ul className="admin-list">
+              {catalog.filter((b) => match(`${b.title} ${(b.authors||[]).join(' ')}`)).map((b) => {
+                const ov = overrides[b.id] || {};
+                return (
+                  <li key={b.id}>
+                    <span>{b.title}<small> · {(b.authors||[]).join(', ')} · {ov.hidden ? 'DRAFT (tersembunyi)' : 'TERPOSTING'}{ov.price != null ? ` · harga ${formatRupiah(ov.price)}` : ''}{ov.discount ? ` · diskon ${ov.discount}%` : ''}</small></span>
+                    <span className="admin-user-actions">
+                      <button type="button" className="btn btn-ghost" onClick={() => { const v = window.prompt('Harga baru (Rp, 0 = gratis):', ov.price ?? 50000); if (v !== null) saveOverride(b.id, { price: Math.max(0, Number(v) || 0) }); }}>Atur Harga</button>
+                      <button type="button" className="btn btn-ghost" onClick={() => { const v = window.prompt('Diskon persen 0-90:', ov.discount || 0); if (v !== null) saveOverride(b.id, { discount: Math.min(90, Math.max(0, Number(v) || 0)) }); }}>Diskon</button>
+                      {ov.hidden
+                        ? <button type="button" className="btn btn-primary" onClick={() => saveOverride(b.id, { hidden: false })}>Posting ke Produk</button>
+                        : <button type="button" className="btn btn-ghost" onClick={() => saveOverride(b.id, { hidden: true })}>Simpan Draft</button>}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="admin-sub">Tambah, edit, dan hapus buku koleksi upload.</p>
             {!bookForm && (
               <button
                 type="button"

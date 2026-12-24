@@ -81,7 +81,8 @@ export default function ProductsPage({ onOpenBook, onToast, onNavigate }) {
       seenTitle.add(key);
       return true;
     });
-    return [...local, ...deduped.filter((b) => !seen.has(b.id))].filter((b) =>
+    const overrides = readJson('perpuskita-catalog-overrides', {});
+    return [...local, ...deduped.filter((b) => !seen.has(b.id) && !overrides[b.id]?.hidden)].filter((b) =>
       filter === 'semua' ? true : filter === 'gratis' ? isFreeBook(b) : !isFreeBook(b),
     );
   }, [books, filter, category, keyword]);
@@ -133,7 +134,10 @@ export default function ProductsPage({ onOpenBook, onToast, onNavigate }) {
       {status === 'success' && shown.length > 0 && (
         <section className="product-grid">
           {shown.map((book) => {
-            const free = isFreeBook(book);
+            const ov = readJson('perpuskita-catalog-overrides', {})[book.id] || {};
+            const free = ov.price === 0 ? true : isFreeBook(book);
+            const harga = ov.price ?? bookPrice(book);
+            const hargaAkhir = Math.round(harga * (1 - (ov.discount || 0) / 100));
             const owned = inCart(book.id);
             return (
               <article key={book.id} className="product-card">
@@ -163,7 +167,7 @@ export default function ProductsPage({ onOpenBook, onToast, onNavigate }) {
                   <Stars {...bookRating(book)} />
                 </p>
                 <p className={`product-price ${free ? 'product-price-free' : ''}`}>
-                  {free ? 'Gratis dibaca' : formatRupiah(bookPrice(book))}
+                  {free ? 'Gratis dibaca' : (ov.discount ? `${formatRupiah(hargaAkhir)} (diskon ${ov.discount}%)` : formatRupiah(harga))}
                 </p>
                 <div className="product-actions">
                   <button type="button" className="btn btn-ghost" onClick={() => onOpenBook(book)}>
