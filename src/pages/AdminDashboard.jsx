@@ -32,6 +32,7 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
   const [categories, setCategories] = useState(getCategories);
   const [newCategory, setNewCategory] = useState('');
   const [showNotif, setShowNotif] = useState(false);
+  const [detailUsulan, setDetailUsulan] = useState(null);
   const [loginHistory] = useState(() => readJson(LOGIN_HISTORY_KEY, []));
 
   // Usulan dari database Supabase digabung ke daftar admin.
@@ -603,20 +604,20 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
                       </span>
                       <span className="admin-user-actions">
                           <button type="button" className="btn btn-ghost"
-                            onClick={() => window.alert(
-                              `Detail Usulan\n\nJudul: ${p.judul}\nPenulis: ${p.penulis}\nDiusulkan oleh: ${p.namaPengusul}\nAlasan: ${p.alasan || '-'}\nStatus: ${p.status}`,
-                            )}>
+                            onClick={() => setDetailUsulan(detailUsulan === `${p.id}-${p.at}` ? null : `${p.id}-${p.at}`)}>
                             Lihat Detail
                           </button>
                           <button type="button" className="btn btn-ghost"
                             onClick={() => {
-                              if (!window.confirm(`Hapus usulan "${p.judul}"?`)) return;
                               saveProposals(proposals.filter((x) => !(x.id === p.id && x.at === p.at)), `Menghapus usulan "${p.judul}"`);
                               onToast('Usulan dihapus');
                             }}>
                             Hapus
                           </button>
                       </span>
+                      {detailUsulan === `${p.id}-${p.at}` && (
+                        <p className="muted">Judul: {p.judul} · Penulis: {p.penulis} · Pengusul: {p.namaPengusul} · Alasan: {p.alasan || '-'} · Status: {p.status}</p>
+                      )}
                       {(p.status === 'menunggu' || !p.status) && (
                         <span className="admin-user-actions">
                           <button type="button" className="btn btn-primary"
