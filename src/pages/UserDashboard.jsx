@@ -51,7 +51,7 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
 
   const myUploadStatus = readJson('perpuskita-custom-books', [])
     .filter((b) => b.owner === user.email && b.status && b.status !== 'posted');
-  const notifications = [
+  const rawNotifications = [
     ...myUploadStatus.map((b) =>
       b.status === 'proses'
         ? `◷ Buku “${b.title}” sedang diproses admin`
@@ -113,6 +113,7 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
     onToast(`Buku “${book.title}” terkirim ke admin untuk dicek`);
   }
 
+  const notifications = showNotif ? [] : rawNotifications;
   const MENU = [
     ['overview', 'Ringkasan Saya'],
     ['loans', 'Daftar Pinjam'],
@@ -149,19 +150,10 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
         <button
           type="button"
           className="admin-notif-btn"
-          onClick={() => setShowNotif((v) => !v)}
+          onClick={() => setSection('notifications')}
         >
           Notifikasi{notifications.length ? ` (${notifications.length})` : ''}
         </button>
-        {showNotif && (
-          <ul className="admin-notif-list">
-            {notifications.length === 0 ? (
-              <li>Tidak ada notifikasi baru.</li>
-            ) : (
-              notifications.map((n, i) => <li key={i}>{n}</li>)
-            )}
-          </ul>
-        )}
         <nav className="admin-menu" aria-label="Menu user">
           {MENU.map(([key, label]) => (
             <button
@@ -190,6 +182,7 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
       </aside>
 
       <main className="admin-main">
+        {section === 'notifications' && (<section><h1>Notifikasi</h1><button type="button" className="btn btn-ghost" style={{margin:'0 0 1rem'}} onClick={async()=>{setShowNotif(true); const {supabase}=await import('../services/supabase.js'); if(supabase) await supabase.from('notifications').delete().eq('user_id',user.id);}}>Hapus Semua Pesan</button><table className="admin-table notifications-table" style={{tableLayout:'fixed',width:'100%'}}><thead><tr><th>Pesan</th><th>Tanggal</th><th>Status</th><th>Timer</th></tr></thead><tbody>{notifications.length===0?<tr><td>Tidak ada notifikasi baru.</td><td>-</td><td>-</td><td>-</td></tr>:notifications.map((n,i)=><tr key={i}><td style={{textAlign:'left',verticalAlign:'middle'}}>{n}</td><td style={{textAlign:'center',verticalAlign:'middle'}}>{new Date().toLocaleDateString('id-ID')}</td><td style={{textAlign:'center',verticalAlign:'middle'}}>Baru</td><td style={{textAlign:'center',verticalAlign:'middle'}}>{new Date().toLocaleTimeString('id-ID')}</td></tr>)}</tbody></table></section>)}
         {section === 'overview' && (
           <>
             <h1>Halo, {user.name.split(' ')[0]}</h1>

@@ -126,7 +126,7 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
   const overdueLoans = activeLoans.filter(
     (l) => l.dueDate && new Date(l.dueDate) < new Date(),
   );
-  const notifications = [
+  const rawNotifications = [
     ...books
       .filter((b) => b.status === 'menunggu' || b.status === 'proses')
       .map((b) => `↑ Upload baru “${b.title}” dari ${b.owner || 'pengguna'} — harga diajukan ${formatRupiah(b.proposedPrice || 0)}, menunggu keputusan admin`),
@@ -227,6 +227,7 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
   const shownOrders = orders.filter((o) => match(`${o.buyer} ${o.email} ${o.status}`));
   const shownLoans = loans.filter((l) => match((l.books || []).map((b) => b.title).join(' ') || l.title || ''));
 
+  const notifications = showNotif ? [] : rawNotifications;
   const MENU = [
     ['overview', 'Ringkasan'],
     ['loans', `Daftar Pinjam Buku`],
@@ -260,19 +261,10 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
         <button
           type="button"
           className="admin-notif-btn"
-          onClick={() => setShowNotif((v) => !v)}
+          onClick={() => setSection('notifications')}
         >
           Notifikasi{notifications.length ? ` (${notifications.length})` : ''}
         </button>
-        {showNotif && (
-          <ul className="admin-notif-list">
-            {notifications.length === 0 ? (
-              <li>Tidak ada notifikasi baru.</li>
-            ) : (
-              notifications.map((n, i) => <li key={i}>{n}</li>)
-            )}
-          </ul>
-        )}
         <nav className="admin-menu" aria-label="Menu admin">
           {MENU.map(([key, label]) => (
             <button
@@ -300,7 +292,16 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
         </div>
       </aside>
 
-      <main className="admin-main">
+      <main className="admin-main">{section==='notifications'&&<h1>Notifikasi</h1>}
+        {section !== 'overview' && section !== 'profile' && section !== 'settings' && (
+          <input
+            className="admin-search"
+            placeholder="⌕ Cari di daftar ini…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        )}
+        {section === 'notifications' && (<section><button type="button" className="btn btn-ghost" style={{margin:'0 0 1rem'}} onClick={async()=>{setShowNotif(true); const {supabase}=await import('../services/supabase.js'); if(supabase) await supabase.from('notifications').delete().eq('user_id',user.id);}}>Hapus Semua Pesan</button><table className="admin-table notifications-table" style={{tableLayout:'fixed',width:'100%'}}><thead><tr><th>Pesan</th><th>Tanggal</th><th>Status</th><th>Timer</th></tr></thead><tbody>{notifications.length===0?<tr><td>Tidak ada notifikasi baru.</td><td>-</td><td>-</td><td>-</td></tr>:notifications.map((n,i)=><tr key={i}><td style={{textAlign:'left',verticalAlign:'middle'}}>{n}</td><td style={{textAlign:'center',verticalAlign:'middle'}}>{new Date().toLocaleDateString('id-ID')}</td><td style={{textAlign:'center',verticalAlign:'middle'}}>Baru</td><td style={{textAlign:'center',verticalAlign:'middle'}}>{new Date().toLocaleTimeString('id-ID')}</td></tr>)}</tbody></table></section>)}
         {section === 'overview' && (
           <>
             <h1>Ringkasan Perpustakaan</h1>
@@ -337,14 +338,6 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
           </>
         )}
 
-        {section !== 'overview' && section !== 'profile' && section !== 'settings' && (
-          <input
-            className="admin-search"
-            placeholder="⌕ Cari di daftar ini…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        )}
 
         {section === 'loans' && (
           <>

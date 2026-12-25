@@ -80,3 +80,14 @@ create table if not exists public.categories (
 alter table public.categories enable row level security;
 create policy "categories public read" on public.categories for select using (true);
 create policy "categories admin write" on public.categories for all using (public.is_admin());
+
+create table if not exists public.notifications (
+  id bigint generated always as identity primary key,
+  user_id uuid references auth.users(id) on delete cascade,
+  message text not null,
+  status text not null default 'Baru',
+  created_at timestamptz not null default now()
+);
+alter table public.notifications enable row level security;
+create policy "notifications own" on public.notifications for all to authenticated using (user_id = auth.uid() or public.is_admin()) with check (user_id = auth.uid() or public.is_admin());
+grant select, insert, update, delete on public.notifications to authenticated;
