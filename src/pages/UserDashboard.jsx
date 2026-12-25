@@ -5,7 +5,7 @@
 // buku saya (e-book terbeli), pesanan saya, upload buku,
 // favorit, notifikasi, profil + kartu anggota QR, pengaturan.
 // ============================================================
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useBorrow, formatRupiah, loanFine } from '../context/BorrowContext.jsx';
 import {
@@ -15,24 +15,31 @@ import {
 import BorrowPage from './BorrowPage.jsx';
 import { coverUrl } from '../services/api.js';
 import ProposalPage from './ProposalPage.jsx';
+import CartPage from './CartPage.jsx';
+import Book3D from '../components/Book3D.jsx';
 
 const FAVORITES_KEY = 'perpuskita-favorites';
 
 export default function UserDashboard({ onNavigate, onToast, theme, onToggleTheme }) {
   const { user, logout, updateProfile } = useAuth();
   const { loans, cart } = useBorrow();
-  const [section, setSection] = useState('overview');
+  const [section, setSection] = useState(() => localStorage.getItem('perpuskita-dashboard-section') || 'overview');
   const [showNotif, setShowNotif] = useState(false);
+  useEffect(() => { const target = localStorage.getItem('perpuskita-dashboard-section'); if (target) { localStorage.removeItem('perpuskita-dashboard-section'); setSection(target); } });
   const [profileName, setProfileName] = useState(user?.name || '');
   const [passwords, setPasswords] = useState({ old: '', next: '' });
   const [uploadForm, setUploadForm] = useState({
     title: '', author: '', category: 'Koleksi Umum', free: true, price: 50000,
   });
+  const [readingBook, setReadingBook] = useState(null);
   const [favorites, setFavorites] = useState(() => readJson(FAVORITES_KEY, []));
 
-  const orders = readJson(ORDERS_KEY, []).filter((o) => o.email === user.email);
+  const [dbOrders, setDbOrders] = useState([]);
+  useEffect(() => { (async () => { try { const { supabase } = await import('../services/supabase.js'); if (!supabase) return; const { data: { user: authUser } } = await supabase.auth.getUser(); if (!authUser) return; const { data } = await supabase.from('orders').select('*').eq('buyer', authUser.id).order('created_at', { ascending: false }); if (data?.length) setDbOrders(data.map((d) => ({ id: d.id, email: user.email, books: d.books || [], total: d.total, status: d.status, at: d.created_at }))); } catch { /* offline */ } })(); }, []);
+  const localOrders = readJson(ORDERS_KEY, []).filter((o) => o.email === user.email);
+  const orders = [...dbOrders.filter((d) => !localOrders.some((o) => o.id === d.id)), ...localOrders];
   const myProposals = readJson(PROPOSALS_KEY, []).filter(
-    (p) => p.namaPengusul === user.name,
+    (p) => [p.namaPengusul, p.proposer, p.pengusul].includes(user.name) || p.email === user.email,
   );
   const myUploads = readJson('perpuskita-custom-books', [])
     .filter((b) => b.owner === user.email);
@@ -66,9 +73,8 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
     ['Pinjaman aktif', loans.length],
     ['E-book saya', myBooks.length],
     ['Pesanan saya', orders.length],
-    ['♥ Favorit', favorites.length],
-    ['Rp Denda berjalan', formatRupiah(totalFine)],
-    ['Di keranjang', cart.length],
+    ['Favorit', favorites.length],
+    ['Denda berjalan', formatRupiah(totalFine)],
   ];
 
   function onPhoto(e) {
@@ -84,6 +90,7 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
 
   function submitUpload(e) {
     e.preventDefault();
+    if (!uploadForm.pdfData) { onToast('Upload PDF wajib diisi'); return; }
     const books = readJson('perpuskita-custom-books', []);
     const book = {
       id: `book-${Date.now()}`,
@@ -112,14 +119,15 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
     ['proposal', 'Usulan Buku'],
     ['mybooks', 'Buku Saya'],
     ['orders', 'Pesanan Saya'],
-    ['upload', '↑ Upload Buku'],
-    ['favorites', '♥ Favorit'],
-    ['profile', '● Profil & Kartu Anggota'],
-    ['settings', '⚙ Pengaturan Akun'],
+    ['upload', 'Jual Karya'],
+    ['favorites', 'Favorit'],
+    ['profile', 'Profil & Kartu Anggota'],
+    ['settings', 'Pengaturan Akun'],
   ];
 
+  const memberNo = 'PK-' + Math.abs([...String(user.email||user.id||'')].reduce((a,c)=>((a<<5)-a+c.charCodeAt(0))|0,0)).toString().padStart(8,'0').slice(0,8);
   const qrData = encodeURIComponent(
-    `PerpusKita|anggota|${user.name}|${user.email}`,
+    `PerpusKita|anggota|${memberNo}|${user.name}|${user.email}`,
   );
 
   return (
@@ -167,9 +175,6 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
           ))}
         </nav>
         <div className="admin-sidebar-foot">
-          <button type="button" onClick={onToggleTheme}>
-            {theme === 'dark' ? '☀ Tema Terang' : '☾ Tema Gelap'}
-          </button>
           <button type="button" onClick={() => onNavigate('home')}>Jelajahi Beranda</button>
           <button
             type="button"
@@ -188,12 +193,6 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
         {section === 'overview' && (
           <>
             <h1>Halo, {user.name.split(' ')[0]}</h1>
-            <div className="admin-card">
-              <h3>Target Baca Tahunan</h3>
-              <p className="admin-sub">Target {Number(localStorage.getItem('perpuskita-read-target')) || 12} buku · lencana: {[loans.length>=1&&'Pembaca Rajin',myUploads.length>=1&&'Penulis Terbit',favorites.length>=3&&'Kolektor Favorit'].filter(Boolean).join(' · ')||'belum ada'}</p>
-              <p className="admin-sub">Laporan penulis: terposting {myUploads.filter((b)=>b.status==='posted').length} · moderasi {myUploads.filter((b)=>b.status==='menunggu'||b.status==='proses').length} · acara diumumkan admin di beranda.</p>
-            </div>
-            <p className="admin-sub">Ringkasan aktivitas perpustakaanmu.</p>
             <section className="admin-stats">
               {stats.map(([label, value]) => (
                 <article key={label} className="admin-stat-card">
@@ -206,14 +205,11 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
             {loans.length === 0 ? (
               <p className="admin-sub">Belum ada pinjaman. Jelajahi Produk atau Perpustakaan 3D untuk meminjam.</p>
             ) : (
-              <ul className="admin-list">
-                {loans.map((l) => (
-                  <li key={l.id}>
-                    <span>{l.books.map((b) => b.title).join(', ')}</span>
-                    <small>tenggat {new Date(l.tanggalKembali).toLocaleDateString('id-ID')}</small>
-                  </li>
-                ))}
-              </ul>
+              <div style={{overflowX:'auto'}}><table className="admin-table overview-loans-table" style={{tableLayout:'fixed'}}><colgroup><col style={{width:'44px'}}/><col/><col style={{width:'150px'}}/><col style={{width:'140px'}}/></colgroup>
+                <thead><tr><th>No</th><th>Buku</th><th>Tanggal</th><th>Status</th></tr></thead>
+                <tbody>{loans.map((l,i) => { const late = new Date(l.tanggalKembali) < new Date(); return (
+                  <tr key={l.id}><td style={{textAlign:'center'}}>{i+1}</td><td>{l.books.map((b) => b.title).join(', ')}</td><td>{new Date(l.tanggalKembali).toLocaleDateString('id-ID')}</td><td>{late ? 'Terlambat' : 'Berjalan'}</td></tr>); })}</tbody>
+              </table></div>
             )}
           </>
         )}
@@ -244,63 +240,52 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
         {section === 'mybooks' && (
           <>
             <h1>Buku Saya</h1>
-            <p className="admin-sub">E-book yang sudah kamu beli dan buku yang kamu upload, siap dibaca.</p>
             {myBooks.length === 0 ? (
               <p className="admin-sub">Belum ada e-book terbeli. Lihat halaman Produk untuk membeli.</p>
             ) : (
-              <ul className="admin-list">
-                {myBooks.map((b, i) => (
-                  <li key={i}>
-                    <span>{b.title}</span>
-                    <span className="admin-user-actions">
-                      <button type="button" className="btn btn-primary"
-                        onClick={() => onNavigate('cart')}>
-                        Baca di Produk
-                      </button>
-                      {b.pdfData && (
-                        <a className="btn btn-ghost" href={b.pdfData}
-                          download={b.pdfName || `${b.title}.pdf`}>
-                          ↓ PDF Asli
-                        </a>
-                      )}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              <div style={{overflowX:'auto'}}><table className="admin-table mybooks-table">
+                <thead><tr><th style={{textAlign:'center',width:'48px'}}>No</th><th>Judul Buku</th><th>Penulis</th><th>Sampul</th><th>Sumber</th><th>Aksi</th></tr></thead>
+                <tbody>{myBooks.map((b,i) => (
+                  <tr key={i}><td style={{textAlign:'center'}}>{i+1}</td><td>{b.title}</td><td>{(b.authors||[]).join(', ')||b.author||'-'}</td><td style={{textAlign:'center'}}>{(b.coverData||b.cover||b.coverId)?<img loading="lazy" width="36" style={{display:'block',margin:'0 auto',borderRadius:'4px'}} src={b.coverData||b.cover||`https://covers.openlibrary.org/b/id/${b.coverId}-S.jpg`} alt=""/>:'-'}</td><td>{b.pdfData?'Upload':'Pembelian'}</td>
+                  <td style={{textAlign:'center'}}><span className="admin-user-actions" style={{justifyContent:'center',width:'100%'}}>
+                    <button type="button" className="btn btn-ghost" title="Baca" aria-label="Baca" onClick={() => setReadingBook(b)}>Baca</button>
+                    {b.pdfData && <a className="btn btn-ghost" title="PDF Asli" aria-label="PDF Asli" href={b.pdfData} download={b.pdfName || `${b.title}.pdf`}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 21h16"/></svg></a>}
+                  </span></td></tr>
+                ))}</tbody></table></div>
             )}
           </>
+        )}
+
+        {readingBook && (
+          <div className="modal-backdrop" role="dialog" aria-modal="true">
+            <div className="modal-card reader-modal" style={{width:'min(640px,100%)',maxHeight:'85vh',overflowY:'auto'}}>
+              <Book3D book={readingBook} description={readingBook.description || readingBook.desc} autoOpen />
+              <div className="modal-actions"><button type="button" className="btn btn-primary" onClick={() => setReadingBook(null)}>Tutup</button></div>
+            </div>
+          </div>
         )}
 
         {section === 'orders' && (
           <>
             <h1>Pesanan Saya</h1>
-            <p className="admin-sub">Riwayat checkout dan statusnya.</p>
+            <CartPage onNavigate={onNavigate} onToast={onToast} />
             {orders.length === 0 ? (
               <p className="admin-sub">Belum ada pesanan.</p>
             ) : (
-              <ul className="admin-list">
-                {orders.map((o) => (
-                  <li key={`${o.id}-${o.at}`}>
-                    <span>
-                      #{o.id} <small>· {o.books.map((b) => b.title).join(', ')}</small>
-                      <small> · {new Date(o.at).toLocaleString('id-ID')}</small>
-                    </span>
-                    <span className="admin-user-actions">
-                      <strong>{formatRupiah(o.total)}</strong>
-                      <small className="admin-role">{o.status.toUpperCase()}</small>
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              <><p style={{textAlign:'right'}}><button type="button" className="btn btn-ghost" onClick={() => { writeJson(ORDERS_KEY, readJson(ORDERS_KEY,[]).filter((x)=>x.email!==user.email)); onToast('Riwayat pesanan dibersihkan'); window.location.reload(); }}>Bersihkan Riwayat</button></p><div style={{overflowX:'auto'}}><table className="admin-table orders-table">
+                <thead><tr><th>No</th><th>Judul Buku</th><th>Tanggal</th><th>Harga</th><th>Status</th><th>Aksi</th></tr></thead>
+                <tbody>{orders.map((o,i) => (
+                  <tr key={`${o.id}-${o.at}`}><td style={{textAlign:'center'}}>{i+1}</td><td>#{o.id} · {o.books.map((b) => b.title).join(', ')}</td><td>{new Date(o.at).toLocaleString('id-ID')}</td><td>{formatRupiah(o.total)}</td><td>{o.status.toUpperCase()}</td>
+                  <td style={{textAlign:'center'}}><span className="admin-user-actions" style={{justifyContent:'center',width:'100%'}}>{o.status==='menunggu' && <button type="button" className="btn btn-ghost" title="Batalkan Pesanan" aria-label="Batalkan Pesanan" onClick={() => { const all=readJson(ORDERS_KEY,[]).map((x)=>x.id===o.id?{...x,status:'dibatalkan'}:x); writeJson(ORDERS_KEY,all); onToast('Pesanan dibatalkan'); window.location.reload(); }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M15 9l-6 6M9 9l6 6"/></svg></button>}</span></td></tr>
+                ))}</tbody></table></div></>
             )}
           </>
         )}
 
         {section === 'upload' && (
           <>
-            <h1>Upload Buku</h1>
-            <p className="admin-sub">Bagikan buku/e-book karyamu. Upload tidak langsung tampil di publik: admin mengecek dan menyetujui dulu, harga usulanmu bisa diatur admin.</p>
-            <form className="admin-form" onSubmit={submitUpload}>
+            <h1 style={{textAlign:'center'}}>Jual Karya</h1>
+            <form className="admin-form" style={{maxWidth:'560px',margin:'0 auto'}} onSubmit={submitUpload}>
               <label>Judul buku
                 <input required value={uploadForm.title}
                   onChange={(e) => setUploadForm({ ...uploadForm, title: e.target.value })} />
@@ -322,11 +307,11 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
                   <option value="berbayar">Rp E-book berbayar</option>
                 </select>
               </label>
-              <label>Ajukan harga yang kamu mau (Rp) — admin yang memutuskan final
+              {!uploadForm.free && (<label>Ajukan harga yang kamu mau (Rp) — admin yang memutuskan final
                 <input type="number" min="0" step="1000" value={uploadForm.price}
                   placeholder="Contoh: 75000 (0 = gratis)"
                   onChange={(e) => setUploadForm({ ...uploadForm, price: e.target.value })} />
-              </label>
+              </label>)}
               <label>File e-book (PDF)
                 <input type="file" accept="application/pdf"
                   onChange={(e) => {
@@ -360,7 +345,7 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
                 <img src={uploadForm.coverData} alt="Pratinjau sampul"
                   style={{ width: 90, borderRadius: 8 }} />
               )}
-              <button type="submit" className="btn btn-primary">↑ Upload Buku</button>
+              <button type="submit" className="btn btn-primary">Jual Karya</button>
             </form>
           </>
         )}
@@ -368,7 +353,6 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
         {section === 'favorites' && (
           <>
             <h1>Favorit</h1>
-            <p className="admin-sub">Buku yang kamu tandai untuk dibaca nanti. Tandai dari halaman Produk dengan tombol ♥.</p>
             {favorites.length === 0 ? (
               <p className="admin-sub">Belum ada favorit.</p>
             ) : (
@@ -397,7 +381,7 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
                     </p>
                     <div className="product-actions">
                       <button type="button" className="btn btn-primary"
-                        onClick={() => onNavigate('cart')}>
+                        onClick={() => setReadingBook(b)}>
                         Baca
                       </button>
                       <button type="button" className="btn btn-ghost"
@@ -420,7 +404,6 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
         {section === 'profile' && (
           <>
             <h1>Profil & Kartu Anggota</h1>
-            <p className="admin-sub">Foto, nama, kata sandi, dan kartu anggota digitalmu.</p>
             <div className="user-profile-grid">
               <section className="admin-profile-card">
                 {user.photo ? (
@@ -472,7 +455,7 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
               <section className="member-digital-card">
                 <p className="auth-kicker">Kartu Anggota</p>
                 <h2>PerpusKita</h2>
-                <p><strong>{user.name}</strong><br />{user.email}</p>
+                <p><strong>{user.name}</strong><br />{user.email}<br />No. Anggota: {memberNo}</p>
                 <img
                   src={`https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${qrData}`}
                   alt="QR kartu anggota"
@@ -488,11 +471,7 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
         {section === 'settings' && (
           <>
             <h1>Pengaturan Akun</h1>
-            <p className="admin-sub">Tema tampilan dan sesi akunmu.</p>
             <div className="admin-user-actions">
-              <button type="button" className="btn btn-primary" onClick={onToggleTheme}>
-                {theme === 'dark' ? '☀ Beralih ke Tema Terang' : '☾ Beralih ke Tema Gelap'}
-              </button>
               <button
                 type="button"
                 className="btn btn-ghost"

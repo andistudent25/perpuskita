@@ -23,10 +23,10 @@ import { ErrorState, LoadingSkeleton } from '../components/StatusViews.jsx';
 import { bookPullSound, isMuted, setMuted, successSound } from '../services/sounds.js';
 
 const AISLES = [
-  { subject: 'programming', label: 'Pemrograman' },
-  { subject: 'science', label: 'Sains' },
-  { subject: 'history', label: 'Sejarah' },
-  { subject: 'fiction', label: 'Fiksi' },
+  { subject: 'programming', label: 'Blok A · Pemrograman' },
+  { subject: 'science', label: 'Blok B · Sains' },
+  { subject: 'history', label: 'Blok C · Sejarah' },
+  { subject: 'fiction', label: 'Blok D · Fiksi' },
 ];
 const SPINE_COLORS = [
   '#1d6f5c', '#b3261e', '#274690', '#7b4b94', '#c46a1b', '#0f766e',
@@ -612,12 +612,12 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
                     onChange={(e) => setUploadForm({ ...uploadForm, shelf: e.target.value })}
                   >
                     <option value="koleksi-baru">Rak Koleksi Baru (dekat pintu)</option>
-                    <option value="programming">Lorong Pemrograman</option>
-                    <option value="science">Lorong Sains</option>
-                    <option value="history">Lorong Sejarah</option>
-                    <option value="fiction">Lorong Fiksi</option>
-                    <option value="umum">Rak Koleksi Umum (belakang)</option>
-                    <option value="sastra">Rak Sastra (belakang)</option>
+                    <option value="programming">Blok A · Pemrograman</option>
+                    <option value="science">Blok B · Sains</option>
+                    <option value="history">Blok C · Sejarah</option>
+                    <option value="fiction">Blok D · Fiksi</option>
+                    <option value="umum">Blok Belakang · Koleksi Umum</option>
+                    <option value="sastra">Blok Belakang · Sastra</option>
                   </select>
                 </label>
                 <button type="submit" className="btn btn-primary btn-large">
@@ -1185,10 +1185,10 @@ function initLibrary(container, aisleBooks, customBooks, cb, apiRef) {
   const shelfSlots = {};
   const SHELF_SPOTS = {
     'koleksi-baru': { label: 'Rak Koleksi Baru' },
-    programming: { label: 'Lorong Pemrograman', x: -10.5, side: 1 },
-    science: { label: 'Lorong Sains', x: -6.3, side: 1 },
-    history: { label: 'Lorong Sejarah', x: 6.3, side: -1 },
-    fiction: { label: 'Lorong Fiksi', x: 10.5, side: -1 },
+    programming: { label: 'Blok A · Pemrograman', x: -10.5, side: 1 },
+    science: { label: 'Blok B · Sains', x: -6.3, side: 1 },
+    history: { label: 'Blok C · Sejarah', x: 6.3, side: -1 },
+    fiction: { label: 'Blok D · Fiksi', x: 10.5, side: -1 },
     umum: { label: 'Rak Koleksi Umum', x: -3.4, side: 1, back: true },
     sastra: { label: 'Rak Sastra', x: 3.4, side: -1, back: true },
   };
@@ -1654,11 +1654,11 @@ function initLibrary(container, aisleBooks, customBooks, cb, apiRef) {
   function zoneName() {
     const { x, z } = player.pos;
     if (z > 10.5) return x > 4 ? 'Meja Admin / Sirkulasi' : x < -4 ? 'Rak Koleksi Baru' : 'Pintu Masuk';
-    if (x < -8.4) return 'Lorong Pemrograman';
-    if (x < -3.5) return 'Lorong Sains';
-    if (x > 8.4) return 'Lorong Fiksi';
-    if (x > 3.5) return 'Lorong Sejarah';
-    return z < -10 ? 'Koleksi Umum & Sastra' : 'Ruang Baca Tengah';
+    if (x < -8.4) return 'Blok A · Pemrograman';
+    if (x < -3.5) return 'Blok B · Sains';
+    if (x > 8.4) return 'Blok D · Fiksi';
+    if (x > 3.5) return 'Blok C · Sejarah';
+    return z < -10 ? 'Blok Belakang · Koleksi Umum & Sastra' : 'Ruang Baca Tengah';
   }
 
   let raf = 0;

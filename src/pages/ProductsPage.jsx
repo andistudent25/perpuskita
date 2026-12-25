@@ -183,7 +183,7 @@ export default function ProductsPage({ onOpenBook, onToast, onNavigate }) {
                   <button type="button" className="btn btn-ghost" onClick={() => onOpenBook(book)}>
                     Baca
                   </button>
-                  {!user ? (
+                  {!user && !free ? (
                     /* Pengunjung publik: hanya Baca & Beli.
                        Beli mengarahkan ke login/daftar dulu. */
                     <button
@@ -196,7 +196,7 @@ export default function ProductsPage({ onOpenBook, onToast, onNavigate }) {
                     >
                       Beli
                     </button>
-                  ) : (
+                  ) : !user ? null : (
                     /* Sudah login: akses terbuka lebih banyak. */
                     <>
                       <button
@@ -241,11 +241,10 @@ export default function ProductsPage({ onOpenBook, onToast, onNavigate }) {
                           className="btn btn-primary"
                           disabled={owned}
                           onClick={() => {
-                            addToCart(book);
-                            onToast?.(`“${book.title}” masuk keranjang`);
+                            addToCart(book); localStorage.setItem('perpuskita-dashboard-section','orders'); onNavigate?.('dashboard');
                           }}
                         >
-                          {owned ? '✓ Di Keranjang' : 'Beli'}
+                          {owned ? '✓ Di Pesanan' : 'Beli'}
                         </button>
                       )}
                     </>
@@ -260,8 +259,8 @@ export default function ProductsPage({ onOpenBook, onToast, onNavigate }) {
       {/* Keranjang & checkout hanya untuk yang sudah login */}
       {user && (
         <p style={{ textAlign: 'center', margin: '1.2rem 0' }}>
-          <button type="button" className="btn btn-primary" onClick={() => onNavigate?.('keranjang')}>
-            Lihat Keranjang &amp; Bayar
+          <button type="button" className="btn btn-primary" onClick={() => { localStorage.setItem('perpuskita-dashboard-section','orders'); onNavigate?.('dashboard'); }}>
+            Lihat Pesanan Saya &amp; Bayar
           </button>
         </p>
       )}

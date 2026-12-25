@@ -19,7 +19,8 @@ import { useAuth } from '../context/AuthContext.jsx';
 
 // Bagi teks deskripsi menjadi potongan per halaman (~260 karakter,
 // dipotong di batas kata supaya tidak ada kata terbelah).
-function splitIntoPages(text, size = 260) {
+function splitIntoPages(raw, size = 260) {
+  const text = String(raw || '').replace(/<[^>]+>/g, ' ');
   const words = text.split(/\s+/).filter(Boolean);
   const pages = [];
   let current = '';
@@ -118,7 +119,7 @@ export default function Book3D({ book, description, autoOpen = false, onNeedLogi
                 <span className="book3d-cover-fallback">
                   <span aria-hidden="true"></span>
                   <strong>{book.title}</strong>
-                  <small>{book.authors.join(', ')}</small>
+                  <small>{(book.authors||[]).join(', ')}</small>
                 </span>
               )}
               <span className="book3d-cover-shine" aria-hidden="true" />
@@ -127,7 +128,7 @@ export default function Book3D({ book, description, autoOpen = false, onNeedLogi
             <span className="book3d-cover-back">
               <span className="book3d-page-title">{book.title}</span>
               <span className="book3d-page-author">
-                {book.authors.join(', ') || 'Penulis tidak diketahui'}
+                {(book.authors||[]).join(', ') || 'Penulis tidak diketahui'}
               </span>
               <span className="book3d-page-foot">PerpusKita · Perpustakaan Kampus</span>
             </span>

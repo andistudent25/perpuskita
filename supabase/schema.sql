@@ -47,3 +47,36 @@ create policy "orders own" on public.orders for all using (auth.uid() = buyer);
 create policy "proposals insert" on public.proposals for insert with check (true);
 create policy "loans own" on public.loans for all using (auth.uid() = user_id);
 create policy "profiles own" on public.profiles for all using (auth.uid() = id);
+
+create or replace function public.is_admin() returns boolean language sql security definer as $$ select exists (select 1 from public.profiles where id = auth.uid() and role = 'admin') $$;
+
+-- catalog_overrides (dipakai Kelola Buku admin)
+create table if not exists public.catalog_overrides (
+  book_id text primary key, price int, discount int default 0,
+  hidden boolean default false
+);
+alter table public.catalog_overrides enable row level security;
+create policy "catalog overrides public read" on public.catalog_overrides for select using (true);
+create policy "catalog overrides admin write" on public.catalog_overrides for all using (public.is_admin());
+grant select on public.catalog_overrides to anon, authenticated;
+grant insert, update, delete on public.catalog_overrides to authenticated;
+
+-- Storage bucket perpuskita-files: buat bucket publik di dashboard,
+-- lalu policy: baca publik, tulis/ubah/hapus hanya admin.
+create policy "perpuskita files public read" on storage.objects for select using (bucket_id = 'perpuskita-files');
+create policy "perpuskita files admin write" on storage.objects for insert with check (bucket_id = 'perpuskita-files' and public.is_admin());
+create policy "perpuskita files admin update" on storage.objects for update using (bucket_id = 'perpuskita-files' and public.is_admin());
+create policy "perpuskita files admin delete" on storage.objects for delete using (bucket_id = 'perpuskita-files' and public.is_admin());
+
+create table if not exists public.favorites (
+  user_id uuid references auth.users(id), book_id text, book jsonb,
+  primary key (user_id, book_id)
+);
+alter table public.favorites enable row level security;
+create policy "favorites own" on public.favorites for all using (auth.uid() = user_id);
+create table if not exists public.categories (
+  name text primary key, block text
+);
+alter table public.categories enable row level security;
+create policy "categories public read" on public.categories for select using (true);
+create policy "categories admin write" on public.categories for all using (public.is_admin());

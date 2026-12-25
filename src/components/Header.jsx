@@ -12,7 +12,6 @@ const MENU = [
   { page: 'room3d', label: 'Perpustakaan 3D' },
   { page: 'stats', label: 'Statistik' },
   { page: 'cart', label: 'Produk' },
-  { page: 'keranjang', label: 'Keranjang' },
   { page: 'about', label: 'Tentang' },
 ];
 
@@ -63,7 +62,7 @@ export default function Header({ page, onNavigate, theme, onToggleTheme }) {
         </button>
 
         <nav className={`nav ${open ? 'nav-open' : ''}`} aria-label="Menu utama">
-          {MENU.filter((item) => item.page !== 'keranjang' || (user && user.role !== 'admin')).map((item) => (
+          {MENU.map((item) => (
             <button
               key={item.page}
               type="button"
@@ -99,18 +98,6 @@ export default function Header({ page, onNavigate, theme, onToggleTheme }) {
               </button>
             </>
           )}
-          {/* Tombol mode gelap/terang dengan ikon berputar */}
-          <button
-            type="button"
-            className="theme-toggle"
-            onClick={onToggleTheme}
-            aria-label={theme === 'dark' ? 'Aktifkan mode terang' : 'Aktifkan mode gelap'}
-            title={theme === 'dark' ? 'Mode terang' : 'Mode gelap'}
-          >
-            <span key={theme} className="theme-toggle-icon" aria-hidden="true">
-              {theme === 'dark' ? '☀' : '☾'}
-            </span>
-          </button>
         </nav>
       </div>
     </header>

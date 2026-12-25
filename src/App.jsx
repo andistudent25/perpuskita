@@ -36,23 +36,25 @@ export default function App() {
 
 function Shell() {
   const { user, isAdmin } = useAuth();
-  const [page, setPage] = useState('home'); // home|detail|borrow|proposal|about
+  const [page, setPageState] = useState(() => location.hash.replace('#/', '') || 'home');
+  const setPage = (p) => { setPageState(p); if (location.hash !== `#/${p}`) location.hash = `/${p}`; };
+  useEffect(() => {
+    const onHash = () => setPageState(location.hash.replace('#/', '') || 'home');
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
   const [selectedBook, setSelectedBook] = useState(null);
   const [toast, setToast] = useState('');
   const toastTimer = useRef(null);
 
   // Mode gelap: pilihan disimpan di localStorage, awalnya ikut
   // pengaturan sistem operasi (prefers-color-scheme).
-  const [theme, setTheme] = useState(() => {
-    const saved = localStorage.getItem('perpuskita-theme');
-    if (saved) return saved;
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-  });
+  const [theme] = useState('dark');
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem('perpuskita-theme', theme);
   }, [theme]);
-  const toggleTheme = () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
+  const toggleTheme = () => {};
 
   // Tampilkan toast, lalu hilangkan otomatis setelah 2,8 detik.
   function showToast(message) {
@@ -67,6 +69,7 @@ function Shell() {
   }, [page]);
 
   function openBook(book) {
+    localStorage.setItem('perpuskita-detail-from', page);
     setSelectedBook(book);
     setPage('detail');
   }
@@ -96,7 +99,7 @@ function Shell() {
       {page === 'detail' && selectedBook && (
         <BookDetailPage
           book={selectedBook}
-          onBack={() => setPage('home')}
+          onBack={() => setPage(localStorage.getItem('perpuskita-detail-from') || 'cart')}
           onToast={showToast}
           onNavigate={setPage}
         />
@@ -108,7 +111,6 @@ function Shell() {
       {page === 'proposal' && <ProposalPage onToast={showToast} />}
       {page === 'stats' && <StatsPage />}
       {page === 'cart' && <ProductsPage onOpenBook={openBook} onNavigate={setPage} onToast={showToast} />}
-      {page === 'keranjang' && <CartPage onNavigate={setPage} onToast={showToast} />}
       {(page === 'login' || page === 'register') && (
         <AuthPage mode={page} onNavigate={setPage} onToast={showToast} />
       )}
@@ -116,7 +118,7 @@ function Shell() {
         <DashboardPage onNavigate={setPage} onToast={showToast} theme={theme} onToggleTheme={toggleTheme} />
       )}
       {page === 'about' && <AboutPage />}
-      {!['home','detail','room3d','borrow','proposal','stats','cart','keranjang','login','register','dashboard','about'].includes(page) && (
+      {!['home','detail','room3d','borrow','proposal','stats','cart','login','register','dashboard','about'].includes(page) && (
         <main className="container page-enter center maintenance-page">
           <p className="maintenance-emoji"></p>
           <h1>404 — Halaman Tidak Ditemukan</h1>

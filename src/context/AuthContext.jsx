@@ -36,6 +36,7 @@ export function AuthProvider({ children }) {
     }
   });
 
+  useEffect(() => { if (!supabase) return; supabase.auth.getSession().then(async ({data})=>{ if(!data.session?.user) return; const u=data.session.user; const {data:profile}=await supabase.from('profiles').select('*').eq('id',u.id).single(); const found={id:u.id,name:profile?.name||u.user_metadata?.name||u.email.split('@')[0],email:u.email,role:profile?.role||'user'}; setUsers((prev)=>[...prev.filter((x)=>x.id!==found.id),found]); setSession({userId:found.id}); }); }, []);
   useEffect(() => {
     localStorage.setItem(USERS_KEY, JSON.stringify(users));
   }, [users]);
@@ -50,7 +51,7 @@ export function AuthProvider({ children }) {
   );
 
   async function register({ name, email, password }) {
-    if (supabase && !email.endsWith('@perpuskita.id')) {
+    if (supabase) {
       if (!/^(?=.*[A-Za-z])(?=.*\d).{8,}$/.test(password)) {
         throw new Error('Kata sandi minimal 8 karakter, campuran huruf dan angka.');
       }
@@ -93,7 +94,7 @@ export function AuthProvider({ children }) {
   }
 
   async function login({ email, password }) {
-    if (supabase && !email.endsWith('@perpuskita.id')) {
+    if (supabase && true) {
       const { data, error } = await supabase.auth.signInWithPassword({
         email: email.trim().toLowerCase(), password,
         options: { captchaToken: window.__captchaToken || undefined },

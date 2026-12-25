@@ -62,7 +62,7 @@ export default function CartPage({ onNavigate, onToast }) {
   if (status === 'success') {
     return (
       <main className="container page-enter">
-        <h1>Keranjang</h1>
+        
         <div className="status-box status-success" role="status">
           <div className="pay-loading" aria-label="Menunggu verifikasi admin" />
           <h2>Menunggu Verifikasi Admin</h2>
@@ -77,16 +77,19 @@ export default function CartPage({ onNavigate, onToast }) {
 
   return (
     <main className="container page-enter">
-      <h1>Keranjang</h1>
+      
       {cart.length === 0 ? (
         <>
           <EmptyState
-            title="Keranjang masih kosong"
+            title="Belum ada buku dipilih"
             message="Ambil buku di Perpustakaan 3D, bawa ke meja admin, lalu pilih Beli Buku."
           />
-          <p className="center">
-            <button type="button" className="btn btn-primary" onClick={() => onNavigate('cart')}>
+          <p className="center" style={{display:'flex',gap:'.6rem',justifyContent:'center',flexWrap:'wrap'}}>
+            <button type="button" className="btn btn-primary" onClick={() => onNavigate('room3d')}>
               Ke Perpustakaan 3D
+            </button>
+            <button type="button" className="btn btn-ghost" onClick={() => onNavigate('cart')}>
+              Ke Produk
             </button>
           </p>
         </>
@@ -121,7 +124,7 @@ export default function CartPage({ onNavigate, onToast }) {
             <label>Kode kupon
               <input value={coupon} onChange={(e) => setCoupon(e.target.value)} placeholder="Contoh: HEMAT10" />
             </label>
-            {discount > 0 && <p>Diskon kupon {discount}% diterapkan ✓</p>}
+            {discount > 0 ? <p>Diskon kupon {discount}% diterapkan</p> : coupon.trim() ? <p>Kode kupon tidak ditemukan</p> : null}
             <p>Total {cart.length} buku</p>
             <p className="cart-total">{formatRupiah(total)}</p>
             {status === 'error' && <p className="form-error" role="alert">{msg}</p>}

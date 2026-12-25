@@ -40,6 +40,8 @@ async function syncToSupabase(key, value) {
     }
     if (key === 'perpuskita-custom-books') {
       for (const b of value.slice(0, 1)) {
+        const { data: existing } = await supabase.from('books').select('id').eq('owner', user.id).eq('title', b.title).limit(1);
+        if (existing?.length) { await supabase.from('books').update({ price: b.price || 0, status: b.status || 'posted', category: b.category || b.shelf || '' }).eq('id', existing[0].id); continue; }
         await supabase.from('books').insert({
           owner: user.id, title: b.title,
           author: b.author || b.authors?.[0] || '', category: b.category || b.shelf || '',
@@ -47,6 +49,16 @@ async function syncToSupabase(key, value) {
           
         });
       }
+    }
+    if (key === 'perpuskita-favorites') {
+      await supabase.from('favorites').delete().eq('user_id', user.id);
+      for (const b of value.slice(0, 100)) await supabase.from('favorites').insert({ user_id: user.id, book_id: String(b.id), book: b });
+    }
+    if (key === 'perpuskita-loans') {
+      for (const l of value.slice(0, 1)) await supabase.from('loans').insert({ user_id: user.id, name: l.nama, nim: l.nim, books: l.books || [], due_at: l.tanggalKembali });
+    }
+    if (key === 'perpuskita-categories') {
+      for (const name of value) await supabase.from('categories').upsert({ name });
     }
     if (key === 'perpuskita-reviews') {
       for (const [bookId, list] of Object.entries(value).slice(0, 20)) {
@@ -90,7 +102,7 @@ export const DEFAULT_CATEGORIES = [
 ];
 export function getCategories() {
   const saved = readJson(CATEGORIES_KEY, null);
-  return Array.isArray(saved) && saved.length ? saved : DEFAULT_CATEGORIES;
+  return Array.isArray(saved) && saved.length ? [...DEFAULT_CATEGORIES, ...saved.filter((c)=>!DEFAULT_CATEGORIES.includes(c))] : DEFAULT_CATEGORIES;
 }
 
 export const LOGIN_HISTORY_KEY = 'perpuskita-login-history';

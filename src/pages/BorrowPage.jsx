@@ -6,7 +6,8 @@
 // ============================================================
 import { useState } from 'react';
 import { coverUrl, postForm } from '../services/api.js';
-import { useBorrow } from '../context/BorrowContext.jsx';
+import { useBorrow, loanFine, formatRupiah } from '../context/BorrowContext.jsx';
+import { useAuth } from '../context/AuthContext.jsx';
 import { EmptyState } from '../components/StatusViews.jsx';
 import MemberCard from '../components/MemberCard.jsx';
 import { successSound } from '../services/sounds.js';
@@ -18,8 +19,10 @@ function daysLeft(iso) {
 }
 
 export default function BorrowPage({ onNavigate, onToast }) {
-  const { items, removeBook, clearBooks, loans, addLoan, extendLoan, returnLoan } = useBorrow();
-  const [form, setForm] = useState({ nama: '', nim: '', tanggal: '' });
+  const { items, removeBook, clearBooks, loans, addLoan, extendLoan, returnLoan, payFine } = useBorrow();
+  const { user } = useAuth();
+  const memberNo = user ? 'PK-' + Math.abs([...String(user.email||user.id||'')].reduce((a,c)=>((a<<5)-a+c.charCodeAt(0))|0,0)).toString().padStart(8,'0').slice(0,8) : '';
+  const [form, setForm] = useState({ nama: '', tanggal: '' });
   const [sendStatus, setSendStatus] = useState('idle'); // idle|sending|success|error
   const [sendMsg, setSendMsg] = useState('');
   const [lastLoan, setLastLoan] = useState(null);
@@ -30,9 +33,9 @@ export default function BorrowPage({ onNavigate, onToast }) {
 
   async function handleSubmit(e) {
     e.preventDefault();
-    if (!form.nama.trim() || !form.nim.trim() || !form.tanggal) {
+    if (!form.nama.trim() || !memberNo || !form.tanggal) {
       setSendStatus('error');
-      setSendMsg('Nama, NIM, dan tanggal pinjam wajib diisi.');
+      setSendMsg('Nama, nomor anggota, dan tanggal pinjam wajib diisi.');
       return;
     }
     setSendStatus('sending');
@@ -40,13 +43,13 @@ export default function BorrowPage({ onNavigate, onToast }) {
       const res = await postForm({
         type: 'peminjaman',
         nama: form.nama,
-        nim: form.nim,
+        nim: memberNo,
         tanggalPinjam: form.tanggal,
         buku: items.map((b) => ({ id: b.id, judul: b.title })),
       });
       const loan = addLoan({
         nama: form.nama,
-        nim: form.nim,
+        nim: memberNo,
         tanggal: form.tanggal,
         books: items,
         nomor: res.id,
@@ -59,7 +62,7 @@ export default function BorrowPage({ onNavigate, onToast }) {
       );
       successSound();
       clearBooks();
-      setForm({ nama: '', nim: '', tanggal: '' });
+      setForm({ nama: '', tanggal: '' });
       onToast('Pengajuan peminjaman terkirim');
     } catch (err) {
       setSendStatus('error');
@@ -70,56 +73,16 @@ export default function BorrowPage({ onNavigate, onToast }) {
   const loansSection = loans.length > 0 && (
     <section aria-label="Pinjaman aktif" className="loans">
       <h2>Pinjaman Saya</h2>
-      <ul className="borrow-list">
-        {loans.map((loan, i) => {
-          const left = daysLeft(loan.tanggalKembali);
-          const tone = left < 0 ? 'loan-late' : left <= 2 ? 'loan-soon' : 'loan-ok';
-          return (
-            <li className="borrow-item loan-item" key={loan.id} style={{ '--i': i }}>
-              <div className="borrow-info">
-                <strong>{loan.books.map((b) => b.title).join(' · ')}</strong>
-                <span>
-                  {loan.nama} ({loan.nim}) · kembali{' '}
-                  {new Date(loan.tanggalKembali).toLocaleDateString('id-ID', {
-                    day: 'numeric', month: 'long', year: 'numeric',
-                  })}
-                </span>
-                <span className={`loan-badge ${tone}`}>
-                  {left < 0
-                    ? `Terlambat ${Math.abs(left)} hari`
-                    : left === 0
-                      ? 'Kembali hari ini'
-                      : `${left} hari lagi`}
-                  {loan.diperpanjang ? ' · sudah diperpanjang' : ''}
-                </span>
-              </div>
-              <div className="loan-actions">
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  disabled={loan.diperpanjang}
-                  onClick={() => {
-                    extendLoan(loan.id);
-                    onToast('Pinjaman diperpanjang 7 hari');
-                  }}
-                >
-                  Perpanjang
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  onClick={() => {
-                    returnLoan(loan.id);
-                    onToast('Buku ditandai sudah dikembalikan');
-                  }}
-                >
-                  Sudah Kembali
-                </button>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+      <div style={{overflowX:'auto'}}><table className="admin-table loans-table">
+        <thead><tr><th>No</th><th>Judul Buku</th><th>Nomor Anggota</th><th>Tanggal Kembali</th><th>Status</th><th>Denda</th><th>Aksi</th></tr></thead>
+        <tbody>{loans.map((loan,i) => { const left = daysLeft(loan.tanggalKembali); const fine = loanFine(loan); return (
+          <tr key={loan.id}><td style={{textAlign:'center'}}>{i+1}</td><td>{loan.books.map((b) => b.title).join(' · ')}</td><td>{loan.nim}</td><td>{new Date(loan.tanggalKembali).toLocaleDateString('id-ID')}</td><td>{left < 0 ? `Terlambat ${Math.abs(left)} hari` : left === 0 ? 'Kembali hari ini' : `${left} hari lagi`}</td><td>{fine ? formatRupiah(fine) : 'Rp0'}</td>
+          <td><span className="admin-user-actions" style={{justifyContent:'center',flexWrap:'wrap'}}>
+            {fine > 0 && <button type="button" className="btn btn-primary" onClick={() => { payFine(loan.id); onToast('Denda dibayar'); }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18M7 6h1v4M13 10h1v4"/></svg> Bayar</button>}
+            <button type="button" className="btn btn-ghost" disabled={loan.diperpanjang} onClick={() => { extendLoan(loan.id); onToast('Pinjaman diperpanjang 7 hari'); }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg></button>
+            <button type="button" className="btn btn-ghost" onClick={() => { returnLoan(loan.id); onToast('Buku ditandai sudah dikembalikan'); }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20 6L9 17l-5-5"/></svg></button>
+          </span></td></tr>); })}</tbody>
+      </table></div>
     </section>
   );
 
@@ -127,6 +90,7 @@ export default function BorrowPage({ onNavigate, onToast }) {
     return (
       <main className="container page-enter">
         <h1>Daftar Pinjam</h1>
+        {loans.length === 0 ? (<>
         <EmptyState
           title="Daftar pinjam masih kosong"
           message="Tambahkan buku dari Produk dengan tombol Pinjam."
@@ -136,7 +100,7 @@ export default function BorrowPage({ onNavigate, onToast }) {
             Lihat Produk
           </button>
         </p>
-        {loansSection}
+        </>) : loansSection}
       </main>
     );
   }
@@ -191,8 +155,8 @@ export default function BorrowPage({ onNavigate, onToast }) {
               <input name="nama" value={form.nama} onChange={handleChange} placeholder="Nama sesuai KTM" />
             </label>
             <label>
-              NIM
-              <input name="nim" value={form.nim} onChange={handleChange} placeholder="Contoh: 211011400123" inputMode="numeric" />
+              Nomor Anggota Perpus
+              <input name="nomorAnggota" value={memberNo} readOnly placeholder="Login dulu untuk nomor anggota" />
             </label>
             <label>
               Tanggal pinjam
