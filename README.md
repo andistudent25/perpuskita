@@ -28,7 +28,7 @@ Tangerang Selatan (Tugas 3 + UAS).
 - **Gerbang publik**: tanpa masuk, pengunjung hanya dapat **Baca** dan
   melihat tombol **Beli**; membeli, meminjam, checkout, Meja Admin, dan
   panel baca Perpustakaan 3D mengarahkan ke halaman Masuk. Tidak ada
-  keranjang publik: menu **Keranjang hanya muncul sesudah masuk**.
+  keranjang publik: tidak ada menu Keranjang publik; Beli langsung ke Pesanan Saya.
   Bacaan pengunjung dibatasi **5 halaman** di Produk
   maupun Perpustakaan 3D; halaman berikutnya mengarahkan ke Masuk/Daftar,
   sedangkan pengguna yang sudah masuk membaca tanpa batas.
@@ -41,11 +41,11 @@ Tangerang Selatan (Tugas 3 + UAS).
   (5 kali gagal = terkunci 60 detik). Akun kini dikelola **Supabase
   Auth** di server; pendaftar baru selalu berperan sebagai pengguna,
   peran admin ditentukan profil di database, bukan pilihan pendaftar.
-- **Verifikasi email OTP 6 digit**: sesudah daftar, pengguna langsung
+- **Verifikasi email OTP 8 digit**: sesudah daftar, pengguna langsung
   diarahkan ke halaman Verifikasi Email untuk memasukkan kode dari
   email (dengan kirim ulang berkala 60 detik), lalu **Verifikasi &
   Masuk**. Kode tidak pernah ditampilkan di layar.
-- **Lupa kata sandi halaman tersendiri dengan OTP 6 digit**; kode tidak
+- **Lupa kata sandi halaman tersendiri dengan OTP 8 digit**; kode tidak
   ditampilkan di layar.
 - **Dashboard pengguna**: peminjaman dan tenggatnya, usulan buku beserta
   status persetujuan, Buku Saya, pesanan saya, unggah buku, favorit
@@ -55,7 +55,7 @@ Tangerang Selatan (Tugas 3 + UAS).
   gratis/berbayar dan ajukan harga; unggahan masuk antrean moderasi admin
   sebelum tampil ke publik. Tampilan di website adalah animasi buku 3D
   sebagai pratinjau; pembeli mendapat tombol **PDF Asli** di Buku Saya.
-- **Keranjang halaman tersendiri** (terpisah dari Produk): daftar belanja,
+- **Pesanan Saya** di dashboard pengguna: daftar belanja,
   kupon promo, total, dan pembayaran. Klik **Bayar Sekarang** membuka
   pop-up QRIS PerpusKita tepat di tengah layar; tombol **Sudah Scan —
   Tunggu Persetujuan Admin** menutup pop-up dan pesanan masuk ke admin
@@ -283,3 +283,11 @@ masa peralihan sebelum dipindahkan seluruhnya ke database.
 
 Tambahkan screenshot tampilan mobile dan desktop di sini sebagai bukti
 responsive design untuk laporan UAS BAB IV.
+
+
+## Pembaruan 25 Desember 2026
+
+- Tema gelap permanen.
+- Notifikasi admin dan pengguna berupa tabel halaman khusus dengan kolom Pesan, Tanggal, Status, Timer, serta tombol Hapus Semua Pesan.
+- Tabel Supabase `notifications` dengan Row Level Security.
+- Akun demo dihapus dari kode produksi.
