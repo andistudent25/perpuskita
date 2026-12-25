@@ -174,7 +174,7 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
     writeJson(key, next);
     if (activityText) logActivity(user.name, activityText);
   }
-  const saveUsers = (next, text) => save('perpuskita-users', setUsers, next, text);
+  const saveUsers = (next, text) => { save('perpuskita-users', setUsers, next, text); import('../services/supabase.js').then(async ({supabase})=>{ if(!supabase) return; for(const u of next){ if(u.email) await supabase.from('profiles').update({name:u.name,role:u.role}).eq('email',u.email); } }).catch(()=>{}); };
   const saveBooks = (next, text) => save('perpuskita-custom-books', setBooks, next, text);
   const saveOrders = (next, text) => save(ORDERS_KEY, setOrders, next, text);
   const updateProposalDb = (p, status) => { import('../services/supabase.js').then(async ({ supabase }) => { if (!supabase) return; await supabase.from('proposals').update({ status }).eq('title', p.judul); }).catch(() => {}); };
