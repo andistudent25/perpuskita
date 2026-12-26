@@ -2302,3 +2302,12 @@ html, body, #root { min-width: 0; }
   .admin-sidebar.admin-menu-open :is(.admin-profile-chip, .admin-notif-btn, .admin-menu, .admin-sidebar-foot) { flex-basis: 100%; }
   .admin-sidebar.admin-menu-open .admin-menu { display: grid; }
 }
+
+/* Perbaikan HP admin: garis tiga di samping logo, foto+nama tetap tampil */
+@media (max-width: 820px) {
+  .admin-sidebar .admin-brand { flex: 0 1 auto; }
+  .admin-menu-toggle { margin-left: auto; flex: 0 0 auto; }
+  .admin-sidebar .admin-profile-chip { display: flex !important; flex-basis: 100%; order: 3; }
+  .admin-sidebar:not(.admin-menu-open) :is(.admin-notif-btn, .admin-menu, .admin-sidebar-foot) { display: none; }
+  .admin-sidebar.admin-menu-open :is(.admin-notif-btn, .admin-menu, .admin-sidebar-foot) { flex-basis: 100%; order: 4; }
+}
