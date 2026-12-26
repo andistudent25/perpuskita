@@ -2,3 +2,9 @@ node_modules
 dist
 .env
 *.local
+
+AUDIT_REPORT.md
+MUSE_AI_REMEDIATION_PROMPT.md
+REMEDIATION_STATUS.md
+TEST_EVIDENCE.md
+supabase/ADMIN_SETUP.md
