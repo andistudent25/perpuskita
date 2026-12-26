@@ -91,3 +91,12 @@ create table if not exists public.notifications (
 alter table public.notifications enable row level security;
 create policy "notifications own" on public.notifications for all to authenticated using (user_id = auth.uid() or public.is_admin()) with check (user_id = auth.uid() or public.is_admin());
 grant select, insert, update, delete on public.notifications to authenticated;
+
+-- Remediasi 2026-12-25
+revoke truncate, references, trigger on all tables in schema public from anon, authenticated;
+alter table public.proposals add column if not exists proposed_by uuid references auth.users(id);
+grant select on public.categories, public.reviews to anon, authenticated;
+grant select,insert,update,delete on public.favorites to authenticated;
+create unique index if not exists favorites_user_book_uq on public.favorites(user_id,book_id);
+create unique index if not exists reviews_user_book_uq on public.reviews(user_id,book_id);
+create unique index if not exists profiles_email_lower_uq on public.profiles(lower(email));
