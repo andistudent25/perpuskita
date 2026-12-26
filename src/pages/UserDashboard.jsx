@@ -25,6 +25,7 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
   const { user, logout, updateProfile, changePassword } = useAuth();
   const { loans, cart } = useBorrow();
   const [section, setSection] = useState(() => localStorage.getItem('perpuskita-dashboard-section') || 'overview');
+  const [menuOpen, setMenuOpen] = useState(false);
   const [showNotif, setShowNotif] = useState(false);
   useEffect(() => { const target = localStorage.getItem('perpuskita-dashboard-section'); if (target) { localStorage.removeItem('perpuskita-dashboard-section'); setSection(target); } });
   const [profileName, setProfileName] = useState(user?.name || '');
@@ -137,8 +138,9 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
 
   return (
     <div className="admin-shell">
-      <aside className="admin-sidebar user-sidebar">
+      <aside className={`admin-sidebar user-sidebar ${menuOpen ? 'user-menu-open' : ''}`}>
         <div className="admin-brand"><img src="/logo-perpuskita.svg" alt="Logo PerpusKita" width="30" height="30" /> <span>Perpus<em>Kita</em></span></div>
+        <button type="button" className="user-menu-toggle btn btn-ghost" aria-expanded={menuOpen} onClick={() => setMenuOpen(v => !v)}>Menu dashboard</button>
         <div className="admin-profile-chip">
           {user.photo ? (
             <img src={user.photo} alt="Foto profil" />
@@ -164,7 +166,7 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
               key={key}
               type="button"
               className={section === key ? 'admin-menu-active' : ''}
-              onClick={() => setSection(key)}
+              onClick={() => { setSection(key); setMenuOpen(false); }}
             >
               {label}
             </button>

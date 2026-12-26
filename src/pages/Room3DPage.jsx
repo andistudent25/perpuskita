@@ -20,6 +20,8 @@ import { bookPrice, formatRupiah, loanFine, useBorrow } from '../context/BorrowC
 import { useAuth } from '../context/AuthContext.jsx';
 import { isFreeBook } from './ProductsPage.jsx';
 import { ErrorState, LoadingSkeleton } from '../components/StatusViews.jsx';
+import { loadAisles } from '../utils/loadAisles.js';
+import { createLatestRequest } from '../utils/latestRequest.js';
 import { bookPullSound, isMuted, setMuted, successSound } from '../services/sounds.js';
 
 const AISLES = [
@@ -47,8 +49,11 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
   const mountRef = useRef(null);
   const wrapRef = useRef(null);
   const apiRef = useRef(null);
+  const descriptions = useRef(null);
+  if (!descriptions.current) descriptions.current = createLatestRequest();
   const [status, setStatus] = useState('loading');
   const [errorMsg, setErrorMsg] = useState('');
+  const [catalogWarning, setCatalogWarning] = useState(false);
   const [selected, setSelected] = useState(null);
   const [readerOpen, setReaderOpen] = useState(false);
   const [fineQris, setFineQris] = useState(null);
@@ -62,7 +67,6 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
   const [muted, setMutedState] = useState(isMuted());
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [pseudoFull, setPseudoFull] = useState(false);
-  const fullEnteredAt = useRef(0);
   const fullWanted = useRef(false);
   const [fps, setFps] = useState(0);
   const [night, setNight] = useState(false);
@@ -118,11 +122,7 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
     const onChange = () => {
       const active = Boolean(document.fullscreenElement);
       setIsFullscreen(active);
-      if (!active && fullWanted.current
-        && Date.now() - fullEnteredAt.current < 2500) {
-        setPseudoFull(true);
-        setIsFullscreen(true);
-      }
+      if (!active) fullWanted.current = false;
     };
     const onKey = (e) => {
       if (e.key === 'Escape' && pseudoFull) {
@@ -140,7 +140,7 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
   }, [pseudoFull]);
 
   async function toggleFullscreen() {
-    if (pseudoFull) {
+    if (pseudoFull || (isFullscreen && !document.fullscreenElement)) {
       fullWanted.current = false;
       setPseudoFull(false);
       setIsFullscreen(false);
@@ -152,12 +152,19 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
       return;
     }
     fullWanted.current = true;
-    fullEnteredAt.current = Date.now();
     try {
       await wrapRef.current?.requestFullscreen({ navigationUI: 'hide' });
+      if (!document.fullscreenElement) {
+        setPseudoFull(true);
+        setIsFullscreen(true);
+      }
     } catch {
       try {
         await wrapRef.current?.requestFullscreen();
+        if (!document.fullscreenElement) {
+          setPseudoFull(true);
+          setIsFullscreen(true);
+        }
       } catch {
         setPseudoFull(true);
         setIsFullscreen(true);
@@ -168,27 +175,11 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
   useEffect(() => {
     let disposed = false;
     let cleanup = () => {};
+    const controller = new AbortController();
     (async () => {
-      let aisleBooks;
-      try {
-        // 96 judul per lorong = jumlah slot buku fisik tiap rak,
-        // jadi pencarian rak mencakup katalog Produk kategori ini
-        // (24 pertama) dan judul-judul berikutnya, bukan 24 saja.
-        aisleBooks = await Promise.all(
-          AISLES.map(async (a) => ({
-            ...a,
-            books: await fetchBooksBySubject(a.subject, 96),
-          })),
-        );
-      } catch (err) {
-        if (!disposed) {
-          setErrorMsg(err.message);
-          setStatus('error');
-        }
-        return;
-      }
+      const aisleBooks = await loadAisles(AISLES, fetchBooksBySubject, { signal: controller.signal });
       if (disposed || !mountRef.current) return;
-      setStatus('success');
+      setCatalogWarning(aisleBooks.some(aisle => aisle.unavailable));
       setCatalogTitles(
         [...new Set([
           ...aisleBooks.flatMap((a) => a.books.map((b) => b.title)),
@@ -199,12 +190,13 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
       cleanup = initLibrary(mountRef.current, aisleBooks, loadCustomBooks(), {
         onSelect: (book) => {
           if (disposed) return;
+          const request = descriptions.current.start();
           setSelected(book);
           setReaderOpen(true);
           setSelectedDesc(null);
           if (!book.custom) {
-            fetchBookDetail(book.id)
-              .then((d) => !disposed && setSelectedDesc(d.description))
+            fetchBookDetail(book.id, { signal: request.signal })
+              .then((d) => !disposed && request.isCurrent() && setSelectedDesc(d.description))
               .catch(() => {});
           }
         },
@@ -216,6 +208,7 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
         onFps: (v) => !disposed && setFps(v),
         onPos: (v) => !disposed && setPos(v),
       }, apiRef);
+      setStatus('success');
       } catch (err) {
         if (!disposed) {
           setErrorMsg(`Perpustakaan 3D error: ${err.message}`);
@@ -225,6 +218,8 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
     })();
     return () => {
       disposed = true;
+      descriptions.current.cancel();
+      controller.abort();
       cleanup();
     };
   }, []);
@@ -291,6 +286,7 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
       </p>
 
       {status === 'loading' && <LoadingSkeleton />}
+      {catalogWarning && <p role="status">Sebagian katalog belum tersedia. Muat ulang untuk mencoba lagi.</p>}
       {status === 'error' && (
         <ErrorState message={errorMsg} onRetry={() => window.location.reload()} />
       )}
@@ -366,7 +362,7 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
           list="catalog-titles"
           value={locateQuery}
           onChange={(e) => setLocateQuery(e.target.value)}
-          placeholder="Cari judul buku di rak…"
+          placeholder="Cari judul buku…"
           aria-label="Cari judul buku di rak"
         />
         <datalist id="catalog-titles">
@@ -489,6 +485,7 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
                 className="btn btn-ghost"
                 onClick={() => {
                   apiRef.current?.returnBook();
+                  descriptions.current.cancel();
                   setSelected(null);
                   setReaderOpen(false);
                   setSelectedDesc(null);
@@ -511,6 +508,7 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
               className="link-btn"
               onClick={() => {
                 apiRef.current?.returnBook();
+                descriptions.current.cancel();
                 setSelected(null);
                 setSelectedDesc(null);
               }}
@@ -793,7 +791,7 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
 // initLibrary: membangun gedung perpustakaan 3D dan kendali
 // berjalan orang pertama. Mengembalikan fungsi cleanup.
 // ------------------------------------------------------------
-function initLibrary(container, aisleBooks, customBooks, cb, apiRef) {
+export function initLibrary(container, aisleBooks, customBooks, cb, apiRef, { initialPose } = {}) {
   // Tampilkan error 3D di layar (bukan hanya console) supaya
   // kegagalan tidak lagi berupa kotak gelap tanpa penjelasan.
   const showError = (msg) => {
@@ -816,6 +814,11 @@ function initLibrary(container, aisleBooks, customBooks, cb, apiRef) {
 
   const camera = new THREE.PerspectiveCamera(80, width / height, 0.1, 120);
   const player = { pos: new THREE.Vector3(0, 1.65, 13.5), yaw: 0, pitch: 0 }; // menghadap lorong rak
+  if (initialPose) {
+    player.pos.set(...initialPose.position);
+    player.yaw = initialPose.yaw;
+    player.pitch = initialPose.pitch;
+  }
 
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
@@ -826,7 +829,7 @@ function initLibrary(container, aisleBooks, customBooks, cb, apiRef) {
   let pixelRatio = Math.min(window.devicePixelRatio, 1.25);
   renderer.setPixelRatio(pixelRatio);
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   // Bayangan hampir statis: render ulang berkala saja, bukan tiap frame.
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
@@ -1064,6 +1067,7 @@ function initLibrary(container, aisleBooks, customBooks, cb, apiRef) {
     group.add(signMesh);
 
     // Isi buku di kedua sisi rak
+    if (!aisle.books.length) return;
     const perShelf = 12;
     let idx = 0;
     [-1, 1].forEach((side) => {
@@ -1562,6 +1566,15 @@ function initLibrary(container, aisleBooks, customBooks, cb, apiRef) {
   };
 
   function onKeyDown(e) {
+    const target = e.target;
+    if (target instanceof HTMLElement &&
+        (target.isContentEditable || target.closest('input, textarea, select, button, [role="button"]'))) {
+      if (e.key === 'Escape' && tour) {
+        tour = null;
+        cb.onTourEnd();
+      }
+      return;
+    }
     keys[e.key.toLowerCase()] = true;
     if (e.key === 'Escape' && tour) {
       tour = null;
@@ -1615,8 +1628,15 @@ function initLibrary(container, aisleBooks, customBooks, cb, apiRef) {
     btn.addEventListener('pointerdown', on);
     btn.addEventListener('pointerup', off);
     btn.addEventListener('pointerleave', off);
+    btn.addEventListener('pointercancel', off);
     touchHandlers.push([btn, on, off]);
   });
+  function clearMovement() {
+    Object.keys(keys).forEach(key => { keys[key] = false; });
+    Object.keys(touchState).forEach(key => { touchState[key] = false; });
+    dragging = null;
+  }
+  window.addEventListener('blur', clearMovement);
 
   function onResize() {
     const w = container.clientWidth;
@@ -1662,7 +1682,8 @@ function initLibrary(container, aisleBooks, customBooks, cb, apiRef) {
   }
 
   let raf = 0;
-  const clock = new THREE.Clock();
+  let lastFrame = performance.now();
+  let elapsed = 0;
   let lastZone = '';
   let lastAim = '';
   let lastNearAdmin = false;
@@ -1677,8 +1698,12 @@ function initLibrary(container, aisleBooks, customBooks, cb, apiRef) {
   let qualityCooldown = 0;
   function animate() {
     raf = requestAnimationFrame(animate);
-    const dt = Math.min(clock.getDelta(), 0.05);
-    const t = clock.elapsedTime;
+    const frameTime = performance.now();
+    const delta = (frameTime - lastFrame) / 1000;
+    lastFrame = frameTime;
+    elapsed += delta;
+    const dt = Math.min(delta, 0.05);
+    const t = elapsed;
 
     if (tour) {
       const wp = tour.waypoints[tour.index];
@@ -1858,6 +1883,7 @@ function initLibrary(container, aisleBooks, customBooks, cb, apiRef) {
     cancelAnimationFrame(raf);
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup', onKeyUp);
+    window.removeEventListener('blur', clearMovement);
     window.removeEventListener('pointermove', onPointerMove);
     window.removeEventListener('pointerup', onPointerUp);
     window.removeEventListener('resize', onResize);
@@ -1866,6 +1892,7 @@ function initLibrary(container, aisleBooks, customBooks, cb, apiRef) {
       btn.removeEventListener('pointerdown', on);
       btn.removeEventListener('pointerup', off);
       btn.removeEventListener('pointerleave', off);
+      btn.removeEventListener('pointercancel', off);
     });
     renderer.dispose();
     container.removeChild(renderer.domElement);

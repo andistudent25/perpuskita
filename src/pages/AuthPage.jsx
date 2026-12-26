@@ -9,6 +9,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 export default function AuthPage({ mode, onNavigate, onToast }) {
   const { login, register, resetPassword, verifyOtp } = useAuth();
   const [tab, setTab] = useState(mode === 'register' ? 'register' : 'login');
+  useEffect(() => { setTab(mode === 'register' ? 'register' : 'login'); setForgot(false); setError(''); }, [mode]);
   const [form, setForm] = useState({ name: '', email: '', password: '' });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -111,14 +112,14 @@ export default function AuthPage({ mode, onNavigate, onToast }) {
           <button
             type="button"
             className={tab === 'login' ? 'auth-tab-active' : ''}
-            onClick={() => { setTab('login'); setError(''); }}
+            onClick={() => { onNavigate('login'); setTab('login'); setError(''); }}
           >
             Masuk
           </button>
           <button
             type="button"
             className={tab === 'register' ? 'auth-tab-active' : ''}
-            onClick={() => { setTab('register'); setError(''); }}
+            onClick={() => { onNavigate('register'); setTab('register'); setError(''); }}
           >
             Daftar
           </button>

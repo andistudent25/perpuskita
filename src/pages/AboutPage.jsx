@@ -3,6 +3,8 @@
 // Isi nama anggota kelompokmu di daftar TIM di bawah.
 // ============================================================
 
+import QrLink from '../components/QrLink.jsx';
+
 const TIM = [
   { nama: 'Andi Taufiq Zuhair Pangeran', nim: '1003250072', peran: 'Frontend — halaman katalog & pencarian' },
   { nama: 'Agung Bagaskara', nim: '1002250058', peran: 'Frontend — detail buku & daftar pinjam' },
@@ -41,17 +43,7 @@ export default function AboutPage() {
       <p>
         Scan QR ini buat buka PerpusKita dari HP kamu.
       </p>
-      <p className="center">
-        <img
-          className="demo-qr"
-          src={`https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=10&data=${encodeURIComponent(window.location.origin)}`}
-          alt="QR code menuju website PerpusKita"
-          width="200"
-          height="200"
-          loading="lazy"
-        />
-      </p>
-      <p className="center book-meta">{window.location.origin}</p>
+      <QrLink url={window.location.origin} />
     </main>
   );
 }

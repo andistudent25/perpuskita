@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="id">
+<meta charset="utf-8">
+<title>Fixture detail lokal</title>
+<h1>Fixture detail lokal</h1>
+<p>Hanya untuk preview pengujian lokal.</p>
+<button id="prepare">Siapkan buku uji</button>
+<a href="/#/detail/book-qa-local">Buka detail buku uji</a>
+<button id="cleanup">Bersihkan fixture</button>
+<p role="status" id="status"></p>
+<script>
+  const key = 'perpuskita-custom-books';
+  const fixture = JSON.stringify([{id:'book-qa-local', title:'Buku Uji Lokal', authors:['Penulis Uji'], description:'Deskripsi buku uji lokal.'}]);
+  const status = document.getElementById('status');
+  document.getElementById('prepare').onclick = () => {
+    const existing = localStorage.getItem(key);
+    if (existing !== null && existing !== fixture) { status.textContent = 'Penyimpanan sudah digunakan. Fixture tidak ditulis.'; return; }
+    localStorage.setItem(key, fixture);
+    status.textContent = 'Fixture siap.';
+  };
+  document.getElementById('cleanup').onclick = () => {
+    if (localStorage.getItem(key) === fixture) localStorage.removeItem(key);
+    status.textContent = 'Fixture dibersihkan jika masih sesuai.';
+  };
+</script>
+</html>

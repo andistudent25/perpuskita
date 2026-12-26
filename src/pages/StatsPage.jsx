@@ -38,18 +38,25 @@ export default function StatsPage() {
   const [status, setStatus] = useState('loading');
   const [errorMsg, setErrorMsg] = useState('');
   const [stats, setStats] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  const [unavailable, setUnavailable] = useState([]);
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
+    setStatus('loading');
     (async () => {
       try {
-        const results = await Promise.all(
+        const settled = await Promise.allSettled(
           CATEGORIES.map(async (c) => ({
             ...c,
-            books: await fetchBooksBySubject(c.key, 24),
+            books: await fetchBooksBySubject(c.key, 24, { signal: controller.signal }),
           })),
         );
         if (cancelled) return;
+        const results = settled.filter(r => r.status === 'fulfilled').map(r => r.value);
+        if (!results.length) throw new Error('Statistik katalog belum tersedia.');
+        setUnavailable(CATEGORIES.filter((_, i) => settled[i].status === 'rejected'));
         const all = results.flatMap((r) => r.books);
         const decades = {};
         const authors = {};
@@ -92,8 +99,9 @@ export default function StatsPage() {
     })();
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, []);
+  }, [attempt]);
 
   return (
     <main className="container page-enter">
@@ -103,10 +111,14 @@ export default function StatsPage() {
       </p>
       {status === 'loading' && <LoadingSkeleton />}
       {status === 'error' && (
-        <ErrorState message={errorMsg} onRetry={() => window.location.reload()} />
+        <ErrorState message={errorMsg} onRetry={() => setAttempt(n => n + 1)} />
       )}
       {status === 'success' && stats && (
         <>
+          {unavailable.length > 0 && <p role="status">
+            Sebagian kategori belum tersedia. {unavailable.map(c => c.label).join(', ')}.{' '}
+            <button type="button" className="link-btn" onClick={() => setAttempt(n => n + 1)}>Coba lagi</button>
+          </p>}
           <div className="stat-cards">
             <div className="stat-card">
               <strong>{stats.total}</strong><span>Buku terdata</span>
@@ -115,7 +127,7 @@ export default function StatsPage() {
               <strong>{CATEGORIES.length}</strong><span>Kategori</span>
             </div>
             <div className="stat-card">
-              <strong>{Math.round((stats.withCover / stats.total) * 100)}%</strong>
+              <strong>{stats.total ? Math.round((stats.withCover / stats.total) * 100) : 0}%</strong>
               <span>Punya sampul</span>
             </div>
           </div>

@@ -13,6 +13,7 @@ import { getSettings } from './services/store.js';
 import Header from './components/Header.jsx';
 import Toast from './components/Toast.jsx';
 import HomePage from './pages/HomePage.jsx';
+import DetailRoute from './pages/DetailRoute.jsx';
 const BookDetailPage = lazy(() => import('./pages/BookDetailPage.jsx'));
 const BorrowPage = lazy(() => import('./pages/BorrowPage.jsx'));
 const ProposalPage = lazy(() => import('./pages/ProposalPage.jsx'));
@@ -71,7 +72,8 @@ function Shell() {
   function openBook(book) {
     localStorage.setItem('perpuskita-detail-from', page);
     setSelectedBook(book);
-    setPage('detail');
+    try { sessionStorage.setItem('perpuskita-book:' + book.id, JSON.stringify(book)); } catch { /* storage may be unavailable */ }
+    setPage('detail/' + encodeURIComponent(book.id));
   }
 
   // Dashboard admin tersendiri: tanpa header/footer halaman publik.
@@ -96,12 +98,14 @@ function Shell() {
       ) : (
         <Suspense fallback={<p className="center">Memuat halaman…</p>}>
       {page === 'home' && <HomePage onOpenBook={openBook} onToast={showToast} onNavigate={setPage} />}
-      {page === 'detail' && selectedBook && (
-        <BookDetailPage
-          book={selectedBook}
+      {(page === 'detail' || page.startsWith('detail/')) && (
+        <DetailRoute
+          key={page}
+          encodedId={page.startsWith('detail/') ? page.slice(7) : ''}
+          selectedBook={selectedBook}
           onBack={() => setPage(localStorage.getItem('perpuskita-detail-from') || 'cart')}
-          onToast={showToast}
           onNavigate={setPage}
+          onToast={showToast}
         />
       )}
       {page === 'room3d' && (
@@ -118,7 +122,7 @@ function Shell() {
         <DashboardPage onNavigate={setPage} onToast={showToast} theme={theme} onToggleTheme={toggleTheme} />
       )}
       {page === 'about' && <AboutPage />}
-      {!['home','detail','room3d','borrow','proposal','stats','cart','login','register','dashboard','about'].includes(page) && (
+      {!page.startsWith('detail/') && !['home','detail','room3d','borrow','proposal','stats','cart','login','register','dashboard','about'].includes(page) && (
         <main className="container page-enter center maintenance-page">
           <p className="maintenance-emoji"></p>
           <h1>404 — Halaman Tidak Ditemukan</h1>

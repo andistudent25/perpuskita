@@ -3,7 +3,7 @@
 // Di layar kecil menu berubah jadi hamburger (responsive, M10).
 // Badge jumlah daftar pinjam memantul (animasi pop) tiap berubah.
 // ============================================================
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { useBorrow } from '../context/BorrowContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 
@@ -18,9 +18,18 @@ const MENU = [
 export default function Header({ page, onNavigate, theme, onToggleTheme }) {
   const { items, cart } = useBorrow();
   const { user } = useAuth();
+  const menuButton = useRef(null);
   const [open, setOpen] = useState(false); // menu mobile terbuka?
   const [scrolled, setScrolled] = useState(false); // halaman sudah di-scroll?
   const [pop, setPop] = useState(false); // animasi badge
+
+  useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 1024px)');
+    const closeOnDesktop = () => { if (desktop.matches) setOpen(false); };
+    closeOnDesktop();
+    desktop.addEventListener('change', closeOnDesktop);
+    return () => desktop.removeEventListener('change', closeOnDesktop);
+  }, []);
 
   // Bayangan header muncul setelah halaman di-scroll sedikit.
   useEffect(() => {
@@ -43,7 +52,7 @@ export default function Header({ page, onNavigate, theme, onToggleTheme }) {
   }
 
   return (
-    <header className={`header ${scrolled ? 'header-scrolled' : ''}`}>
+    <header className={`header ${scrolled ? 'header-scrolled' : ''}`} onKeyDown={e => { if (open && e.key === 'Escape') { setOpen(false); menuButton.current?.focus(); } }}>
       <div className="container header-inner">
         <button type="button" className="logo" onClick={() => go('home')}>
           <img loading="lazy" src="/logo-perpuskita.svg" alt="Logo PerpusKita" width="34" height="34" /> <span>Perpus<em>Kita</em></span>
@@ -51,6 +60,7 @@ export default function Header({ page, onNavigate, theme, onToggleTheme }) {
 
         <button
           type="button"
+          ref={menuButton}
           className="hamburger"
           aria-label="Buka menu"
           aria-expanded={open}

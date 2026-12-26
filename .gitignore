@@ -8,3 +8,22 @@ MUSE_AI_REMEDIATION_PROMPT.md
 REMEDIATION_STATUS.md
 TEST_EVIDENCE.md
 supabase/ADMIN_SETUP.md
+
+# Local QA and release evidence
+/QA-*.md
+/qa-evidence/
+/qa-evidence-full/
+/qa-evidence-fix/
+/ni.zip
+/akuuji
+*.log
+/coverage/
+/playwright-report/
+/test-results/
+/blob-report/
+/.browser-profile/
+
+# Local environment files
+.env
+.env.*
+!/.env.example
