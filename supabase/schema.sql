@@ -91,3 +91,15 @@ create table if not exists public.notifications (
 alter table public.notifications enable row level security;
 create policy "notifications own" on public.notifications for all to authenticated using (user_id = auth.uid() or public.is_admin()) with check (user_id = auth.uid() or public.is_admin());
 grant select, insert, update, delete on public.notifications to authenticated;
+
+-- REMEDIASI SEC-01..05: policy terpisah, role hanya admin
+drop policy if exists "profiles own" on public.profiles;
+drop policy if exists "profiles admin update" on public.profiles;
+create policy "profiles select own or admin" on public.profiles for select to authenticated using (auth.uid()=id or public.is_admin());
+create policy "profiles insert own user" on public.profiles for insert to authenticated with check (auth.uid()=id and role='user');
+create policy "profiles update own safe" on public.profiles for update to authenticated using (auth.uid()=id) with check (auth.uid()=id and role=(select role from public.profiles where id=auth.uid()));
+create policy "profiles admin update" on public.profiles for update to authenticated using (public.is_admin()) with check (public.is_admin());
+revoke update on public.profiles from authenticated;
+grant update(name,email,photo_url) on public.profiles to authenticated;
+-- admin role change via policy above requires column grant:
+grant update(role) on public.profiles to authenticated;
