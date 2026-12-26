@@ -98,7 +98,7 @@ export async function postForm(payload) {
     if (!title || title.length > 200 || !author || author.length > 160 || !proposer || proposer.length > 100) {
       throw new Error('Data usulan tidak valid atau melebihi batas panjang.');
     }
-    const { data, error } = await supabase.from('proposals').insert({
+    const { data: authData } = await supabase.auth.getUser(); if (!authData.user) throw new Error('Masuk terlebih dahulu untuk mengusulkan buku.'); const { data, error } = await supabase.from('proposals').insert({ proposed_by: authData.user.id,
       title, author, publisher: String(payload.penerbit || '').trim().slice(0, 160),
       proposer, reason: reason.slice(0, 2000), status: 'menunggu',
     }).select('id').single();
