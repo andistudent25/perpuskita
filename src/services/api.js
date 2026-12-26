@@ -9,13 +9,6 @@
 const BASE_URL =
   import.meta.env.VITE_OPENLIBRARY_BASE_URL || 'https://openlibrary.org';
 
-// Open Library hanya menyediakan GET (read-only), jadi form POST
-// (usulan buku & peminjaman) dikirim ke JSONPlaceholder sebagai
-// simulasi backend. Di dunia nyata ini diganti API perpustakaan sendiri.
-const POST_URL =
-  import.meta.env.VITE_POST_API_URL ||
-  'https://jsonplaceholder.typicode.com/posts';
-
 // Fungsi bantu: fetch JSON + lempar error kalau status bukan 2xx,
 // supaya halaman bisa menampilkan ErrorState dengan tombol retry.
 async function fetchJson(url) {
@@ -91,16 +84,47 @@ export function coverUrl(coverId, size = 'M') {
   return `https://covers.openlibrary.org/b/id/${coverId}-${size}.jpg`;
 }
 
-// Kirim data form dengan POST (usulan buku / peminjaman).
-// Mengembalikan respons server (termasuk id baru) sebagai bukti terkirim.
+// Write operations go only to the configured Supabase project. Never send
+// transactions to JSONPlaceholder or report a simulated response as success.
 export async function postForm(payload) {
-  const res = await fetch(POST_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    throw new Error(`Gagal mengirim: server menjawab ${res.status}`);
+  const { supabase } = await import('./supabase.js');
+  if (!supabase) throw new Error('Supabase belum dikonfigurasi. Pengiriman data dinonaktifkan.');
+
+  if (payload?.type === 'usulan-buku') {
+    const title = String(payload.judul || '').trim();
+    const author = String(payload.penulis || '').trim();
+    const proposer = String(payload.namaPengusul || '').trim();
+    const reason = String(payload.alasan || '').trim();
+    if (!title || title.length > 200 || !author || author.length > 160 || !proposer || proposer.length > 100) {
+      throw new Error('Data usulan tidak valid atau melebihi batas panjang.');
+    }
+    const { data, error } = await supabase.from('proposals').insert({
+      title, author, publisher: String(payload.penerbit || '').trim().slice(0, 160),
+      proposer, reason: reason.slice(0, 2000), status: 'menunggu',
+    }).select('id').single();
+    if (error) throw new Error(`Usulan gagal dikirim: ${error.message}`);
+    return { id: data.id };
   }
-  return res.json();
+
+  if (payload?.type === 'peminjaman') {
+    const { data: authData, error: authError } = await supabase.auth.getUser();
+    if (authError || !authData.user) throw new Error('Masuk terlebih dahulu untuk mengajukan peminjaman.');
+    const books = Array.isArray(payload.buku) ? payload.buku.slice(0, 10).map((book) => ({
+      id: String(book.id || '').slice(0, 160), title: String(book.judul || '').slice(0, 200),
+    })) : [];
+    const { data, error } = await supabase.rpc('create_loan', {
+      p_name: String(payload.nama || '').trim().slice(0, 100),
+      p_nim: String(payload.nim || '').trim().slice(0, 40),
+      p_books: books,
+    });
+    if (error) throw new Error(`Peminjaman belum dapat disimpan: ${error.message}`);
+    return { id: data };
+  }
+
+  if (payload?.type === 'pembelian-buku') {
+    // Checkout is deliberately blocked until a server-side catalog and price
+    // calculation exist. A browser-supplied total is never trusted as payment data.
+    throw new Error('Checkout belum diaktifkan: harga dan total transaksi harus dihitung serta divalidasi di server.');
+  }
+  throw new Error('Jenis operasi tidak didukung.');
 }

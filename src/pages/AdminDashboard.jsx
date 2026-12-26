@@ -16,11 +16,11 @@ import {
 
 
 export default function AdminDashboard({ onNavigate, onToast, theme, onToggleTheme }) {
-  const { user, logout, updateProfile } = useAuth();
+  const { user, logout, updateProfile, changePassword } = useAuth();
   const { loans, cart, items: borrowQueue, returnLoan, extendLoan } = useBorrow();
   const [section, setSection] = useState('overview');
   const [query, setQuery] = useState('');
-  const [users, setUsers] = useState(() => readJson('perpuskita-users', []));
+  const [users, setUsers] = useState([]);
   const [books, setBooks] = useState(() => readJson('perpuskita-custom-books', []));
   const [orders, setOrders] = useState(() => readJson(ORDERS_KEY, []));
   const [proposals, setProposals] = useState(() => readJson(PROPOSALS_KEY, []));
@@ -57,12 +57,14 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
   };
   const [loginHistory] = useState(() => readJson(LOGIN_HISTORY_KEY, []));
 
-  // Usulan dari database Supabase digabung ke daftar admin.
+  // Read-only user directory. Account provisioning and role changes are not client-side operations.
   useEffect(() => {
     (async () => {
       try {
         const { supabase } = await import('../services/supabase.js');
         if (!supabase) return;
+        const { data: profiles } = await supabase.from('profiles').select('id,name,email,role,photo_url').order('created_at', { ascending: false });
+        if (profiles) setUsers(profiles.map((profile) => ({ id: profile.id, name: profile.name || '', email: profile.email || '', role: profile.role === 'admin' ? 'admin' : 'user', photo: profile.photo_url })));
         const { data } = await supabase.from('proposals').select('*').order('created_at', { ascending: false });
         const { data: dbOrders } = await supabase.from('orders').select('*').order('created_at', { ascending: false });
         if (dbOrders?.length) setOrders((local) => {
@@ -138,10 +140,14 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
   ];
 
   function exportCsv(filename, rows) {
-    const csv = rows
-      .map((row) => row.map((cell) => `"${String(cell ?? '').replaceAll('"', '""')}"`).join(','))
-      .join('\n');
-    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    const safeCell = (cell) => {
+      let value = String(cell ?? '');
+      // Neutralize spreadsheet formula injection in exported user-controlled cells.
+      if (/^[\s\u0000-\u001f]*[=+@-]/.test(value)) value = `'${value}`;
+      return `"${value.replaceAll('"', '""')}"`;
+    };
+    const csv = '\uFEFF' + rows.map((row) => row.map(safeCell).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url;
     a.download = filename;
@@ -174,7 +180,6 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
     writeJson(key, next);
     if (activityText) logActivity(user.name, activityText);
   }
-  const saveUsers = (next, text) => { save('perpuskita-users', setUsers, next, text); import('../services/supabase.js').then(async ({supabase})=>{ if(!supabase) return; for(const u of next){ if(u.email) await supabase.from('profiles').update({name:u.name,role:u.role}).eq('email',u.email); } }).catch(()=>{}); };
   const saveBooks = (next, text) => save('perpuskita-custom-books', setBooks, next, text);
   const saveOrders = (next, text) => save(ORDERS_KEY, setOrders, next, text);
   const updateProposalDb = (p, status) => { import('../services/supabase.js').then(async ({ supabase }) => { if (!supabase) return; await supabase.from('proposals').update({ status }).eq('title', p.judul); }).catch(() => {}); };
@@ -185,9 +190,11 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => {
-      updateProfile({ photo: reader.result });
-      onToast('Foto profil admin diperbarui 📸');
+    reader.onload = async () => {
+      try {
+        await updateProfile({ photo: reader.result });
+        onToast('Foto profil admin diperbarui 📸');
+      } catch (error) { onToast(error.message); }
     };
     reader.readAsDataURL(file);
   }
@@ -333,7 +340,7 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
             {loans.length === 0 ? (
               <p className="admin-sub">Belum ada pinjaman.</p>
             ) : (
-              <div style={{overflowX:'auto'}}><table className="admin-table recent-loans-table" style={{width:'100%',tableLayout:'fixed'}}><colgroup><col style={{width:'48px'}} /><col style={{width:'40%'}} /><col style={{width:'20%'}} /><col style={{width:'20%'}} /><col /> /></colgroup><thead><tr><th>No</th><th>Judul Buku</th><th>Peminjam</th><th>Tanggal Kembali</th><th>Status</th></tr></thead><tbody>{loans.slice(-5).reverse().map((l,i)=>(<tr key={i}><td style={{textAlign:'center'}}>{i+1}</td><td>{(l.books||[]).map((b)=>b.title).join(', ')||l.title||'-'}</td><td style={{textAlign:'center'}}>{l.nama||l.name||'-'}</td><td>{l.tanggalKembali?new Date(l.tanggalKembali).toLocaleDateString('id-ID'):'-'}</td><td>{l.returned?'Sudah kembali':'Sedang dipinjam'}</td></tr>))}</tbody></table></div>
+              <div style={{overflowX:'auto'}}><table className="admin-table recent-loans-table" style={{width:'100%',tableLayout:'fixed'}}><colgroup><col style={{width:'48px'}} /><col style={{width:'40%'}} /><col style={{width:'20%'}} /><col style={{width:'20%'}} /><col /></colgroup><thead><tr><th>No</th><th>Judul Buku</th><th>Peminjam</th><th>Tanggal Kembali</th><th>Status</th></tr></thead><tbody>{loans.slice(-5).reverse().map((l,i)=>(<tr key={i}><td style={{textAlign:'center'}}>{i+1}</td><td>{(l.books||[]).map((b)=>b.title).join(', ')||l.title||'-'}</td><td style={{textAlign:'center'}}>{l.nama||l.name||'-'}</td><td>{l.tanggalKembali?new Date(l.tanggalKembali).toLocaleDateString('id-ID'):'-'}</td><td>{l.returned?'Sudah kembali':'Sedang dipinjam'}</td></tr>))}</tbody></table></div>
             )}
           </>
         )}
@@ -618,7 +625,6 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
               ])}>
               ↓ Ekspor CSV
             </button>
-            <button type="button" className="btn btn-primary admin-add-btn" onClick={() => setNewAccount({ name:'', email:'', password:'', role:'user' })}>+ Generate Akun</button>
             <div style={{ overflowX: 'auto' }}>
             <table className="admin-table users-table">
               <thead><tr><th style={{width:'130px'}}>No. Anggota</th><th>Nama</th><th>Email</th><th>Peran</th><th>Status</th><th>Aksi</th></tr></thead>
@@ -630,15 +636,7 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
                   <td>{u.email}</td>
                   <td>{u.role.toUpperCase()}</td>
                   <td>{u.blocked ? 'DIBLOKIR' : 'AKTIF'}</td>
-                  <td>
-                    {u.id !== user.id && (
-                      <span className="admin-user-actions">
-                        <button type="button" className="btn btn-ghost" title="Edit Data Pengguna" aria-label="Edit Data Pengguna" onClick={() => setEditUser({ ...u, password: '' })}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M17 3l4 4L8 20l-5 1 1-5z"/></svg></button><button type="button" className="btn btn-ghost" onClick={() => { saveUsers(users.map((x) => (x.id === u.id ? { ...x, role: x.role === 'admin' ? 'user' : 'admin' } : x)), `Mengubah peran ${u.name}`); onToast(`Peran ${u.name} diubah`); }} title={u.role === 'admin' ? 'Jadikan User' : 'Jadikan Admin'} aria-label="Ubah Peran"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/></svg></button>
-                        <button type="button" className="btn btn-ghost" onClick={() => { saveUsers(users.map((x) => (x.id === u.id ? { ...x, blocked: !x.blocked } : x)), `${u.blocked ? 'Membuka blokir' : 'Memblokir'} ${u.name}`); onToast(u.blocked ? `Blokir ${u.name} dibuka` : `${u.name} diblokir`); }} title={u.blocked ? 'Buka Blokir' : 'Blokir'} aria-label="Blokir"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="9"/><path d="M6 6l12 12"/></svg></button>
-                        <button type="button" className="btn btn-ghost" aria-label="Hapus" title="Hapus" onClick={() => { saveUsers(users.filter((x) => x.id !== u.id), `Menghapus akun ${u.name}`); onToast(`Akun ${u.name} dihapus`); }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/></svg></button>
-                      </span>
-                    )}
-                  </td>
+                  <td><span className="admin-muted">Kelola melalui Supabase Auth / prosedur admin tepercaya</span></td>
                 </tr>
               ))}
               </tbody>
@@ -878,27 +876,19 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
                   onChange={(e) => setPasswords({ ...passwords, next: e.target.value })} />
               </label>
               <button type="button" className="btn btn-ghost"
-                onClick={() => {
-                  if (passwords.old !== user.password) {
-                    onToast('Kata sandi lama salah ✕');
-                    return;
-                  }
-                  if (passwords.next.length < 6) {
-                    onToast('Kata sandi baru minimal 6 karakter');
-                    return;
-                  }
-                  updateProfile({ password: passwords.next });
-                  setPasswords({ old: '', next: '' });
-                  logActivity(user.name, 'Mengganti kata sandi admin');
-                  onToast('Kata sandi admin diganti 🔐');
+                onClick={async () => {
+                  try {
+                    await changePassword({ currentPassword: passwords.old, newPassword: passwords.next });
+                    setPasswords({ old: '', next: '' });
+                    logActivity(user.name, 'Mengganti kata sandi admin');
+                    onToast('Kata sandi berhasil diperbarui.');
+                  } catch (error) { onToast(error.message); }
                 }}>
                 Ganti Kata Sandi
               </button>
             </section>
           </>
         )}
-      {newAccount && (<div className="modal-backdrop" role="dialog" aria-modal="true"><div className="modal-card"><h2>Generate Akun Baru</h2><label>Nama<input value={newAccount.name} onChange={(e)=>setNewAccount({...newAccount,name:e.target.value})} /></label><label>Email<input value={newAccount.email} onChange={(e)=>setNewAccount({...newAccount,email:e.target.value})} /></label><label>Kata Sandi<span style={{position:'relative',display:'block'}}><input type={showEditPassword ? 'text' : 'password'} value={newAccount.password} onChange={(e)=>setNewAccount({...newAccount,password:e.target.value})} placeholder="Minimal 8 karakter" /><button type="button" aria-label="Lihat Kata Sandi" title="Lihat Kata Sandi" onClick={()=>setShowEditPassword(!showEditPassword)} style={{position:'absolute',right:'8px',top:'50%',transform:'translateY(-50%)',background:'none',border:'none',color:'#d9b45b',cursor:'pointer'}}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label><label>Peran<select value={newAccount.role} onChange={(e)=>setNewAccount({...newAccount,role:e.target.value})}><option value="user">User</option><option value="admin">Admin</option></select></label><div className="admin-user-actions"><button type="button" className="btn btn-ghost" onClick={()=>setNewAccount(null)}>Batal</button><button type="button" className="btn btn-primary" onClick={()=>{if(!newAccount.name.trim()||!newAccount.email.includes('@')||newAccount.password.length<8){onToast('Nama, email valid, kata sandi minimal 8 karakter');return;} if(users.some((x)=>x.email.toLowerCase()===newAccount.email.toLowerCase())){onToast('Email sudah terdaftar');return;} saveUsers([{id:`u-${Date.now()}`,name:newAccount.name.trim(),email:newAccount.email.trim(),password:newAccount.password,role:newAccount.role},...users],`Membuat akun ${newAccount.email}`); onToast('Akun dibuat'); setNewAccount(null);}}>Buat Akun</button></div></div></div>)}
-        {editUser && (<div className="modal-backdrop" role="dialog" aria-modal="true"><div className="modal-card"><h2>Edit Data Pengguna</h2><label>Nama<input value={editUser.name} onChange={(e)=>setEditUser({...editUser,name:e.target.value})} /></label><label>Email<input value={editUser.email} onChange={(e)=>setEditUser({...editUser,email:e.target.value})} /></label><label>Kata Sandi Baru (kosongkan jika tidak diubah)<span style={{position:'relative',display:'block'}}><input type={showEditPassword ? 'text' : 'password'} value={editUser.password || ''} onChange={(e)=>setEditUser({...editUser,password:e.target.value})} placeholder="Minimal 8 karakter" /><button type="button" aria-label="Lihat Kata Sandi" title="Lihat Kata Sandi" onClick={()=>setShowEditPassword(!showEditPassword)} style={{position:'absolute',right:'8px',top:'50%',transform:'translateY(-50%)',background:'none',border:'none',color:'#d9b45b',cursor:'pointer'}}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label><label>Peran<select value={editUser.role} onChange={(e)=>setEditUser({...editUser,role:e.target.value})}><option value="user">User</option><option value="admin">Admin</option></select></label><div className="admin-user-actions"><button type="button" className="btn btn-ghost" onClick={()=>setEditUser(null)}>Batal</button><button type="button" className="btn btn-primary" onClick={()=>{saveUsers(users.map((x)=>(x.id===editUser.id?{...x,name:editUser.name,email:editUser.email,role:editUser.role,...(editUser.password?{password:editUser.password}:{})}:x)),`Mengedit data ${editUser.name}`); onToast('Data pengguna disimpan'); setEditUser(null);}}>Simpan</button></div></div></div>)}
         {detailUsulan && (<div className="modal-backdrop" role="dialog" aria-modal="true"><div className="modal-card"><h2>Detail Usulan</h2><p><b>{detailUsulan.judul}</b></p><p>Penulis: {detailUsulan.penulis}</p><p>Pengusul: {detailUsulan.namaPengusul}</p><p>Alasan: {detailUsulan.alasan || detailUsulan.reason || '-'}</p><p>Status: {(detailUsulan.status||'menunggu').toUpperCase()}</p><button type="button" className="btn btn-primary" onClick={()=>setDetailUsulan(null)}>Tutup</button></div></div>)}
         {actionModal && (<div className="modal-backdrop" role="dialog" aria-modal="true"><div className="modal-card"><h2>{actionModal.type==='price'||actionModal.type==='modprice'?'Atur Harga':actionModal.type==='discount'?'Pasang Diskon':actionModal.type==='title'?'Edit Judul':'Hapus Buku'}</h2><p>{actionModal.book.title}</p>{actionModal.type!=='delete' ? <input autoFocus value={actionModal.value} onChange={(e)=>setActionModal({...actionModal,value:e.target.value})} /> : <p>Buku ini dihapus dari daftar admin dan Produk. Draft berbeda: draft hanya disembunyikan sementara.</p>}<div className="admin-user-actions"><button type="button" className="btn btn-ghost" onClick={()=>setActionModal(null)}>Batal</button><button type="button" className="btn btn-primary" onClick={()=>{const v=actionModal.value; if(actionModal.type==='modprice'){const final=Math.max(0,Number(v)||0); saveBooks(books.map((x)=>x.id===actionModal.book.id?{...x,price:final,free:final===0}:x),`Mengatur harga ${actionModal.book.title}`); onToast(`Harga diatur ${formatRupiah(final)}, pengguna menerima notifikasi`); logActivity(user.name,`Harga ${actionModal.book.title} diubah jadi ${formatRupiah(final)}`);} if(actionModal.type==='price') saveOverride(actionModal.book.id,{price:Math.max(0,Number(v)||0)}); if(actionModal.type==='discount') saveOverride(actionModal.book.id,{discount:Math.min(90,Math.max(0,Number(v)||0))}); if(actionModal.type==='title'&&v.trim()) saveOverride(actionModal.book.id,{title:v.trim()}); if(actionModal.type==='delete') saveOverride(actionModal.book.id,{deleted:true,hidden:true}); setActionModal(null);}}>{actionModal.type==='delete'?'Hapus':'Simpan'}</button></div></div></div>)}
       </main>

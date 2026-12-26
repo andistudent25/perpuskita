@@ -35,7 +35,7 @@ export default function App() {
 }
 
 function Shell() {
-  const { user, isAdmin } = useAuth();
+  const { user } = useAuth();
   const [page, setPageState] = useState(() => location.hash.replace('#/', '') || 'home');
   const setPage = (p) => { setPageState(p); if (location.hash !== `#/${p}`) location.hash = `/${p}`; };
   useEffect(() => {

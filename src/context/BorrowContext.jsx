@@ -5,11 +5,13 @@
 //    localStorage supaya tenggatnya tetap terlihat walau
 //    halaman dimuat ulang. (Context API, materi M11)
 // ============================================================
-import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useAuth } from './AuthContext.jsx';
 
 const BorrowContext = createContext(null);
 const LOANS_KEY = 'perpuskita-loans';
 const CART_KEY = 'perpuskita-cart';
+const scopedKey = (key, userId) => `${key}:${userId || 'guest'}`;
 
 // Harga buku deterministik dari judul (simulasi toko buku).
 export function bookPrice(book) {
@@ -30,32 +32,35 @@ export function loanFine(loan) {
   return days > 0 ? days * 1000 : 0;
 }
 
-function loadLoans() {
-  try {
-    return JSON.parse(localStorage.getItem(LOANS_KEY)) || [];
-  } catch {
-    return [];
-  }
-}
-function loadCart() {
-  try {
-    return JSON.parse(localStorage.getItem(CART_KEY)) || [];
-  } catch {
-    return [];
-  }
-}
-
 export function BorrowProvider({ children }) {
+  const { user } = useAuth();
+  const storageUserId = user?.id || null;
+  const skipLoansPersist = useRef(false);
+  const skipCartPersist = useRef(false);
   const [items, setItems] = useState([]);
-  const [loans, setLoans] = useState(loadLoans);
-  const [cart, setCart] = useState(loadCart);
+  const [loans, setLoans] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(scopedKey(LOANS_KEY, storageUserId))) || []; } catch { return []; }
+  });
+  const [cart, setCart] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(scopedKey(CART_KEY, storageUserId))) || []; } catch { return []; }
+  });
 
   useEffect(() => {
-    localStorage.setItem(LOANS_KEY, JSON.stringify(loans));
-  }, [loans]);
+    skipLoansPersist.current = true;
+    skipCartPersist.current = true;
+    const readScoped = (key) => { try { return JSON.parse(localStorage.getItem(scopedKey(key, storageUserId))) || []; } catch { return []; } };
+    setLoans(readScoped(LOANS_KEY));
+    setCart(readScoped(CART_KEY));
+    setItems([]);
+  }, [storageUserId]);
   useEffect(() => {
-    localStorage.setItem(CART_KEY, JSON.stringify(cart));
-  }, [cart]);
+    if (skipLoansPersist.current) { skipLoansPersist.current = false; return; }
+    localStorage.setItem(scopedKey(LOANS_KEY, storageUserId), JSON.stringify(loans));
+  }, [loans, storageUserId]);
+  useEffect(() => {
+    if (skipCartPersist.current) { skipCartPersist.current = false; return; }
+    localStorage.setItem(scopedKey(CART_KEY, storageUserId), JSON.stringify(cart));
+  }, [cart, storageUserId]);
 
   function addBook(book) {
     setItems((prev) =>

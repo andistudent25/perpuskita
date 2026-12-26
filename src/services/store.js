@@ -12,75 +12,11 @@ export function readJson(key, fallback) {
 }
 export function writeJson(key, value) {
   localStorage.setItem(key, JSON.stringify(value));
-  syncToSupabase(key, value);
 }
 
-// Salin data ke database Supabase (pesanan & usulan) supaya
-// terlihat dari perangkat lain dan oleh admin.
-async function syncToSupabase(key, value) {
-  try {
-    const { supabase } = await import('./supabase.js');
-    if (!supabase || !Array.isArray(value)) return;
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
-    if (key === 'perpuskita-proposals') {
-      for (const p of value.slice(0, 1)) {
-        await supabase.from('proposals').insert({ title: p.judul, author: p.penulis,
-          proposer: p.namaPengusul, reason: p.alasan || '', status: p.status || 'menunggu',
-        });
-      }
-    }
-    if (key === 'perpuskita-orders') {
-      for (const o of value.slice(0, 1)) {
-        await supabase.from('orders').insert({
-          buyer: user.id, books: o.items || o.books || [], total: o.total || 0,
-          status: o.status || 'menunggu',
-        });
-      }
-    }
-    if (key === 'perpuskita-custom-books') {
-      for (const b of value.slice(0, 1)) {
-        const { data: existing } = await supabase.from('books').select('id').eq('owner', user.id).eq('title', b.title).limit(1);
-        if (existing?.length) { await supabase.from('books').update({ price: b.price || 0, status: b.status || 'posted', category: b.category || b.shelf || '' }).eq('id', existing[0].id); continue; }
-        await supabase.from('books').insert({
-          owner: user.id, title: b.title,
-          author: b.author || b.authors?.[0] || '', category: b.category || b.shelf || '',
-          price: b.price || 0, status: b.status || 'posted',
-          
-        });
-      }
-    }
-    if (key === 'perpuskita-favorites') {
-      await supabase.from('favorites').delete().eq('user_id', user.id);
-      for (const b of value.slice(0, 100)) await supabase.from('favorites').insert({ user_id: user.id, book_id: String(b.id), book: b });
-    }
-    if (key === 'perpuskita-loans') {
-      for (const l of value.slice(0, 1)) await supabase.from('loans').insert({ user_id: user.id, name: l.nama, nim: l.nim, books: l.books || [], due_at: l.tanggalKembali });
-    }
-    if (key === 'perpuskita-categories') {
-      for (const name of value) await supabase.from('categories').upsert({ name });
-    }
-    if (key === 'perpuskita-reviews') {
-      for (const [bookId, list] of Object.entries(value).slice(0, 20)) {
-        for (const r of (list || []).slice(0, 5)) {
-          await supabase.from('reviews').insert({
-            book_id: String(bookId), user_id: user.id,
-            stars: r.stars || 5, comment: r.comment || '',
-          });
-        }
-      }
-    }
-    if (key === 'perpuskita-loans') {
-      for (const l of value.slice(0, 1)) {
-        await supabase.from('loans').insert({
-          user_id: user.id,
-          books: l.books || [], due_at: l.tanggalKembali || null,
-          
-        });
-      }
-    }
-  } catch { /* offline: data lokal tetap aman */ }
-}
+// Local-only UI preferences and temporary drafts are intentionally not
+// mirrored implicitly to Supabase. Persisted transactions must use explicit,
+// authenticated service calls to avoid replaying stale arrays and duplicates.
 
 export const ORDERS_KEY = 'perpuskita-orders';
 export const PROPOSALS_KEY = 'perpuskita-proposals';

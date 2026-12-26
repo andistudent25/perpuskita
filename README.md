@@ -291,3 +291,14 @@ responsive design untuk laporan UAS BAB IV.
 - Notifikasi admin dan pengguna berupa tabel halaman khusus dengan kolom Pesan, Tanggal, Status, Timer, serta tombol Hapus Semua Pesan.
 - Tabel Supabase `notifications` dengan Row Level Security.
 - Akun demo dihapus dari kode produksi.
+
+
+## Catatan remediasi keamanan (wajib dibaca)
+
+Source ini menggunakan Supabase Auth sebagai satu-satunya mekanisme autentikasi. Akun/password fallback browser telah dihapus. Setelah memperbarui source, jalankan `supabase/SECURITY_HARDENING.sql` di Supabase SQL Editor setelah melakukan backup dan meninjau policy yang sudah ada. Lalu jalankan query verifikasi dalam `supabase/SECURITY_VERIFICATION.sql`.
+
+Jangan pernah menaruh `service_role` key di variabel `VITE_*` atau kode frontend. Variabel `VITE_SUPABASE_ANON_KEY` memang tersedia di browser; keamanan data wajib berasal dari RLS dan validasi database.
+
+Pengajuan usulan dan pinjaman memakai Supabase. Checkout pembelian sengaja dinonaktifkan sampai katalog harga tepercaya dan perhitungan total sisi server tersedia. Jangan mengaktifkan pembayaran berdasarkan total yang dikirim browser.
+
+Laporan batasan dan bukti build tersedia di `REMEDIATION_STATUS.md`. Migrasi SQL belum dijalankan pada project Supabase pengguna dan belum dianggap terverifikasi sampai query pengujian dijalankan.

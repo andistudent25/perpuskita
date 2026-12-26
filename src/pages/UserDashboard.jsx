@@ -19,9 +19,10 @@ import CartPage from './CartPage.jsx';
 import Book3D from '../components/Book3D.jsx';
 
 const FAVORITES_KEY = 'perpuskita-favorites';
+const favoritesKeyFor = (userId) => `${FAVORITES_KEY}:${userId || 'guest'}`;
 
 export default function UserDashboard({ onNavigate, onToast, theme, onToggleTheme }) {
-  const { user, logout, updateProfile } = useAuth();
+  const { user, logout, updateProfile, changePassword } = useAuth();
   const { loans, cart } = useBorrow();
   const [section, setSection] = useState(() => localStorage.getItem('perpuskita-dashboard-section') || 'overview');
   const [showNotif, setShowNotif] = useState(false);
@@ -32,7 +33,8 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
     title: '', author: '', category: 'Koleksi Umum', free: true, price: 50000,
   });
   const [readingBook, setReadingBook] = useState(null);
-  const [favorites, setFavorites] = useState(() => readJson(FAVORITES_KEY, []));
+  const [favorites, setFavorites] = useState(() => readJson(favoritesKeyFor(user?.id), []));
+  useEffect(() => { setFavorites(readJson(favoritesKeyFor(user?.id), [])); }, [user?.id]);
 
   const [dbOrders, setDbOrders] = useState([]);
   useEffect(() => { (async () => { try { const { supabase } = await import('../services/supabase.js'); if (!supabase) return; const { data: { user: authUser } } = await supabase.auth.getUser(); if (!authUser) return; const { data } = await supabase.from('orders').select('*').eq('buyer', authUser.id).order('created_at', { ascending: false }); if (data?.length) setDbOrders(data.map((d) => ({ id: d.id, email: user.email, books: d.books || [], total: d.total, status: d.status, at: d.created_at }))); } catch { /* offline */ } })(); }, []);
@@ -81,9 +83,11 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => {
-      updateProfile({ photo: reader.result });
-      onToast('Foto profil diperbarui 📸');
+    reader.onload = async () => {
+      try {
+        await updateProfile({ photo: reader.result });
+        onToast('Foto profil diperbarui 📸');
+      } catch (error) { onToast(error.message); }
     };
     reader.readAsDataURL(file);
   }
@@ -381,7 +385,7 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
                         onClick={() => {
                           const next = favorites.filter((x) => x.id !== b.id);
                           setFavorites(next);
-                          writeJson(FAVORITES_KEY, next);
+                          writeJson(favoritesKeyFor(user?.id), next);
                           onToast('Dihapus dari favorit');
                         }}>
                         ✕ Hapus
@@ -429,18 +433,12 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
                     onChange={(e) => setPasswords({ ...passwords, next: e.target.value })} />
                 </label>
                 <button type="button" className="btn btn-ghost"
-                  onClick={() => {
-                    if (passwords.old !== user.password) {
-                      onToast('Kata sandi lama salah ✕');
-                      return;
-                    }
-                    if (passwords.next.length < 6) {
-                      onToast('Kata sandi baru minimal 6 karakter');
-                      return;
-                    }
-                    updateProfile({ password: passwords.next });
-                    setPasswords({ old: '', next: '' });
-                    onToast('Kata sandi diganti 🔐');
+                  onClick={async () => {
+                    try {
+                      await changePassword({ currentPassword: passwords.old, newPassword: passwords.next });
+                      setPasswords({ old: '', next: '' });
+                      onToast('Kata sandi berhasil diperbarui.');
+                    } catch (error) { onToast(error.message); }
                   }}>
                   Ganti Kata Sandi
                 </button>
