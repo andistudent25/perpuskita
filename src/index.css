@@ -2176,3 +2176,12 @@ html,body{overflow-x:clip}
 .login-history-table{width:100%}.login-history-table th:first-child,.login-history-table td:first-child{width:48px;text-align:center}.login-history-table td{text-align:center}.login-history-table td:nth-child(2){text-align:left}
 
 .login-history-table th:first-child,.login-history-table td:first-child{width:36px!important;min-width:36px!important;max-width:36px!important;padding-left:.3rem!important;padding-right:.3rem!important}
+@media (max-width:900px){
+ .admin-layout,.user-layout{display:block!important}
+ .admin-sidebar,.user-sidebar{position:static!important;width:100%!important;height:auto!important;min-height:0!important}
+ .admin-main,.user-main{width:100%!important;padding:1rem!important;overflow-x:hidden!important}
+ .admin-table,.user-table{display:block!important;overflow-x:auto!important;-webkit-overflow-scrolling:touch}
+ .admin-table table,.user-table table{min-width:760px}
+ table.admin-table{display:block!important;overflow-x:auto!important}
+ table.admin-table thead,table.admin-table tbody{display:table!important;min-width:760px;width:100%}
+}
