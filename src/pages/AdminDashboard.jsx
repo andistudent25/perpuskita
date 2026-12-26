@@ -19,7 +19,6 @@ import {
 export default function AdminDashboard({ onNavigate, onToast, theme, onToggleTheme }) {
   const { user, logout, updateProfile, changePassword } = useAuth();
   const { loans, cart, items: borrowQueue, returnLoan, extendLoan } = useBorrow();
-  const [menuOpen, setMenuOpen] = useState(false);
   const [section, setSection] = useState('overview');
   const [query, setQuery] = useState('');
   const [users, setUsers] = useState([]);
@@ -279,9 +278,8 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
 
   return (
     <div className="admin-shell">
-      <aside className={`admin-sidebar ${menuOpen ? 'admin-menu-open' : ''}`}>
+      <aside className="admin-sidebar">
         <div className="admin-brand"><img loading="lazy" src="/logo-perpuskita.svg" alt="Logo PerpusKita" width="30" height="30" /> <span>Perpus<em>Kita</em></span></div>
-        <button type="button" className="admin-menu-toggle" aria-expanded={menuOpen} aria-label="Buka menu dashboard" onClick={() => setMenuOpen(v => !v)}><span></span><span></span><span></span></button>
         <div className="admin-profile-chip">
           {user.photo ? (
             <img loading="lazy" src={user.photo} alt="Foto profil admin" />
@@ -297,7 +295,7 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
         <button
           type="button"
           className="admin-notif-btn"
-          onClick={() => { setSection('notifications'); setMenuOpen(false); }}
+          onClick={() => setSection('notifications')}
         >
           Notifikasi{notifications.length ? ` (${notifications.length})` : ''}
         </button>
@@ -307,7 +305,7 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
               key={key}
               type="button"
               className={section === key ? 'admin-menu-active' : ''}
-              onClick={() => { setSection(key); setQuery(''); setMenuOpen(false); }}
+              onClick={() => { setSection(key); setQuery(''); }}
             >
               {label}
             </button>
