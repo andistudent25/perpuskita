@@ -21,6 +21,8 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
   const [section, setSection] = useState('overview');
   const [query, setQuery] = useState('');
   const [users, setUsers] = useState([]);
+  const [usersStatus, setUsersStatus] = useState('loading');
+  const [usersRefresh, setUsersRefresh] = useState(0);
   const [books, setBooks] = useState(() => readJson('perpuskita-custom-books', []));
   const [orders, setOrders] = useState(() => readJson(ORDERS_KEY, []));
   const [proposals, setProposals] = useState(() => readJson(PROPOSALS_KEY, []));
@@ -57,14 +59,38 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
   };
   const [loginHistory] = useState(() => readJson(LOGIN_HISTORY_KEY, []));
 
-  // Read-only user directory. Account provisioning and role changes are not client-side operations.
+  // Keep directory loading and errors separate from the other dashboard data.
+  useEffect(() => {
+    let active = true;
+    setUsersStatus('loading');
+    (async () => {
+      try {
+        const { supabase } = await import('../services/supabase.js');
+        if (!supabase) {
+          if (active) setUsersStatus('unavailable');
+          return;
+        }
+        const { data, error } = await supabase.from('profiles')
+          .select('id,name,email,role,photo_url').order('created_at', { ascending: false });
+        if (error) throw error;
+        if (!active) return;
+        setUsers((data || []).map((profile) => ({
+          id: profile.id, name: profile.name || '', email: profile.email || '',
+          role: profile.role === 'admin' ? 'admin' : 'user', photo: profile.photo_url,
+        })));
+        setUsersStatus('ready');
+      } catch {
+        if (active) setUsersStatus('error');
+      }
+    })();
+    return () => { active = false; };
+  }, [usersRefresh]);
+
   useEffect(() => {
     (async () => {
       try {
         const { supabase } = await import('../services/supabase.js');
         if (!supabase) return;
-        const { data: profiles } = await supabase.from('profiles').select('id,name,email,role,photo_url').order('created_at', { ascending: false });
-        if (profiles) setUsers(profiles.map((profile) => ({ id: profile.id, name: profile.name || '', email: profile.email || '', role: profile.role === 'admin' ? 'admin' : 'user', photo: profile.photo_url })));
         const { data } = await supabase.from('proposals').select('*').order('created_at', { ascending: false });
         const { data: dbOrders } = await supabase.from('orders').select('*').order('created_at', { ascending: false });
         if (dbOrders?.length) setOrders((local) => {
@@ -618,6 +644,19 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
         {section === 'users' && (
           <>
             <h1>Pengguna</h1>
+            <p role="status" className="admin-muted">
+              {usersStatus === 'loading' && 'Memuat daftar pengguna…'}
+              {usersStatus === 'unavailable' && 'Koneksi data pengguna belum tersedia.'}
+              {usersStatus === 'error' && 'Daftar pengguna gagal dimuat. Silakan coba lagi.'}
+              {usersStatus === 'ready' && `${shownUsers.length} dari ${users.length} profil ditampilkan.`}
+            </p>
+            {usersStatus === 'error' && (
+              <button type="button" className="btn btn-ghost" onClick={() => setUsersRefresh((n) => n + 1)}>Coba lagi</button>
+            )}
+            {usersStatus === 'ready' && shownUsers.length === 0 && (
+              <p>{query ? 'Tidak ada profil yang cocok dengan pencarian.' : 'Belum ada profil yang tersedia.'}</p>
+            )}
+            {usersStatus === 'ready' && shownUsers.length > 0 && <>
             <button type="button" className="btn btn-ghost admin-add-btn"
               onClick={() => exportCsv('pengguna.csv', [
                 ['Nama', 'Email', 'Peran'],
@@ -636,12 +675,13 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
                   <td>{u.email}</td>
                   <td>{u.role.toUpperCase()}</td>
                   <td>{u.blocked ? 'DIBLOKIR' : 'AKTIF'}</td>
-                  <td><span className="admin-muted">Kelola melalui Supabase Auth / prosedur admin tepercaya</span></td>
+                  <td style={{whiteSpace:'nowrap'}}><button type="button" className="btn btn-ghost" title={u.role==='admin'?'Jadikan User':'Jadikan Admin'} onClick={async()=>{const {supabase}=await import('../services/supabase.js'); if(!supabase)return; const role=u.role==='admin'?'user':'admin'; const {error}=await supabase.from('profiles').update({role}).eq('id',u.id); if(error)alert(error.message); else window.location.reload();}}>{u.role==='admin'?'Jadikan User':'Jadikan Admin'}</button></td>
                 </tr>
               ))}
               </tbody>
             </table>
             </div>
+            </>}
           </>
         )}
 
