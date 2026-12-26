@@ -4,11 +4,14 @@
 // Pola sama dengan form peminjaman: controlled inputs,
 // validasi, status sending/success/error. (M9 + M11)
 // ============================================================
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { postForm } from '../services/api.js';
 import { addProposal, logActivity } from '../services/store.js';
+import { createProposalSubmitter, validateProposal, updateProposalLocally } from '../utils/proposalForm.js';
 
 export default function ProposalPage({ onToast }) {
+  const submitter = useRef(null);
+  if (!submitter.current) submitter.current = createProposalSubmitter(postForm);
   const [form, setForm] = useState({
     judul: '',
     penulis: '',
@@ -18,6 +21,7 @@ export default function ProposalPage({ onToast }) {
   });
   const [status, setStatus] = useState('idle'); // idle|sending|success|error
   const [msg, setMsg] = useState('');
+  const [localWarning, setLocalWarning] = useState(false);
 
   function handleChange(e) {
     setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }));
@@ -25,29 +29,36 @@ export default function ProposalPage({ onToast }) {
 
   async function handleSubmit(e) {
     e.preventDefault();
-    if (!form.judul.trim() || !form.penulis.trim() || !form.namaPengusul.trim()) {
+    const error = validateProposal(form);
+    if (error) {
       setStatus('error');
-      setMsg('Judul, penulis, dan nama pengusul wajib diisi.');
+      setMsg(error);
       return;
     }
     setStatus('sending');
+    let res;
     try {
-      const res = await postForm({ type: 'usulan-buku', ...form });
-      addProposal({
+      res = await submitter.current(form);
+    } catch (err) {
+      setStatus('error');
+      setMsg(err.message);
+      return;
+    }
+    if (res.ignored) return;
+    const updated = updateProposalLocally([
+      () => addProposal({
         id: res.id,
         ...form,
         status: 'menunggu',
         at: new Date().toISOString(),
-      });
-      logActivity(form.namaPengusul, `Mengusulkan buku “${form.judul}”`);
-      setStatus('success');
-      setMsg(`Usulan "${form.judul}" terkirim. Nomor usulan: #${res.id}. Terima kasih!`);
-      setForm({ judul: '', penulis: '', penerbit: '', alasan: '', namaPengusul: '' });
-      onToast('Usulan buku terkirim');
-    } catch (err) {
-      setStatus('error');
-      setMsg(err.message);
-    }
+      }),
+      () => logActivity(form.namaPengusul, `Mengusulkan buku “${form.judul}”`),
+    ]);
+    setLocalWarning(!updated);
+    setStatus('success');
+    setMsg(`Usulan "${form.judul}" terkirim. Nomor usulan: #${res.id}. Terima kasih!`);
+    setForm({ judul: '', penulis: '', penerbit: '', alasan: '', namaPengusul: '' });
+    onToast?.('Usulan buku terkirim');
   }
 
   return (
@@ -63,6 +74,7 @@ export default function ProposalPage({ onToast }) {
           <p className="status-emoji" aria-hidden="true">✓</p>
           <h2>Berhasil</h2>
           <p>{msg}</p>
+          {localWarning && <p>Usulan diterima, tetapi daftar lokal belum diperbarui. Muat ulang daftar untuk memeriksa.</p>}
           <button type="button" className="btn btn-primary" onClick={() => setStatus('idle')}>
             Usulkan Buku Lain
           </button>

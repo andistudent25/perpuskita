@@ -2220,3 +2220,53 @@ button, input, select, textarea { max-width: 100%; }
   .admin-main, .user-main { padding-inline: .65rem !important; }
   .admin-form, .auth-card, .modal-card { max-width: 100%; padding: 1rem; }
 }
+
+/* Responsive controls and readable forms */
+html, body, #root { min-width: 0; }
+*, *::before, *::after { box-sizing: border-box; }
+@media (max-width: 1023px) {
+  .nav:not(.nav-open) { visibility: hidden; }
+  .nav.nav-open { visibility: visible; }
+}
+.review-pick { display: flex; gap: .25rem; flex-wrap: wrap; }
+.review-pick button {
+  min-width: 40px; min-height: 40px; padding: 0;
+  color: #82909e; border: 1px solid var(--border); border-radius: .5rem;
+}
+.review-pick button.picked, .review-pick button:hover { color: #e8a91c; }
+.review-pick button:focus-visible, .book3d-page-text:focus-visible {
+  outline: 2px solid #31b99f; outline-offset: 2px;
+}
+.book3d-leaf-face { min-height: 0; }
+.book3d-leaf-face .book3d-page-text { min-height: 0; overflow-y: auto; flex: 1 1 auto; overflow-wrap: anywhere; }
+.book3d-leaf-face .book3d-page-foot { flex: 0 0 auto; }
+.book3d-controls { gap: .35rem; flex-wrap: nowrap; }
+.book3d-controls .btn { padding: .5rem .6rem; white-space: nowrap; }
+.book3d-page-indicator { text-align: center; min-width: 0; }
+.detail-reviews form { display: flex; gap: .6rem; align-items: center; }
+.detail-reviews form input { min-width: 0; flex: 1; }
+:root[data-theme="dark"] :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select) {
+  background-color: #202731; color: #ece7db; border: 1px solid #536171; border-radius: .55rem;
+}
+:root[data-theme="dark"] :is(input, textarea)::placeholder { color: #aab4c0; opacity: 1; }
+:root[data-theme="dark"] :is(input, textarea, select):focus-visible { outline: 2px solid #31b99f; outline-offset: 2px; }
+.user-menu-toggle { display: none; }
+@media (max-width: 820px) {
+  .user-menu-toggle { display: inline-flex; margin: .5rem 0; }
+  .user-sidebar:not(.user-menu-open) :is(.admin-profile-chip, .admin-notif-btn, .admin-menu, .admin-sidebar-foot) { display: none; }
+  .user-sidebar.user-menu-open .admin-menu { display: grid; }
+  .walk-zone, .walk-wrap:fullscreen .walk-zone {
+    top: .5rem; bottom: auto; left: .5rem; transform: none;
+    max-width: calc(100% - 1rem); pointer-events: none;
+  }
+  .walk-hud { margin-top: 2.4rem; }
+  .walk-hud-locate-inline { min-width: 0; flex-wrap: wrap; }
+  .walk-hud-locate-inline input { flex: 1 1 100%; min-width: 0; }
+}
+@media (max-width: 480px) {
+  .detail-reviews form { flex-direction: column; align-items: stretch; }
+  .detail-reviews form input { width: 100%; min-height: 40px; flex: auto; }
+  .book3d-controls { gap: .25rem; }
+  .book3d-controls .btn { padding: .4rem; font-size: .85rem; }
+  .book3d-page-indicator { font-size: .8rem; }
+}

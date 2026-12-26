@@ -20,7 +20,7 @@ export default function SearchBar({ onSearch }) {
       <input
         id="search-input"
         type="search"
-        placeholder="Cari judul atau penulis… mis. javascript"
+        placeholder="Cari judul atau penulis…"
         value={keyword}
         onChange={(e) => setKeyword(e.target.value)}
       />

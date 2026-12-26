@@ -1,9 +1,11 @@
+import { scienceScore } from '../utils/catalog.js';
+import { createLatestRequest } from '../utils/latestRequest.js';
 // ============================================================
 // pages/ProductsPage.jsx — halaman Produk: menampilkan buku-buku
 // dari Open Library, ada yang GRATIS bisa langsung dibaca dan
 // ada e-book BERBAYAR yang bisa dibeli (masuk keranjang).
 // ============================================================
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fetchBooksBySubject, searchBooks, coverUrl } from '../services/api.js';
 import { useBorrow, bookPrice, formatRupiah } from '../context/BorrowContext.jsx';
 import SearchBar from '../components/SearchBar.jsx';
@@ -35,16 +37,24 @@ export default function ProductsPage({ onOpenBook, onToast, onNavigate }) {
   const [category, setCategory] = useState('programming');
   const [keyword, setKeyword] = useState('');
   const [filter, setFilter] = useState('semua'); // semua | gratis | berbayar
+  const requests = useRef(null);
+  if (!requests.current) requests.current = createLatestRequest();
+  const [overrideRevision, setOverrideRevision] = useState(0);
 
   const load = useCallback(async () => {
+    const request = requests.current.start();
     setStatus('loading');
     try {
       const data = keyword
-        ? await searchBooks(keyword)
-        : await fetchBooksBySubject(category);
+        ? await searchBooks(keyword, 24, { signal: request.signal })
+        : category === 'science'
+          ? await searchBooks('subject:science', 24, { signal: request.signal })
+          : await fetchBooksBySubject(category, 24, { signal: request.signal });
+      if (!request.isCurrent()) return;
       setBooks(data);
       setStatus('success');
     } catch (err) {
+      if (!request.isCurrent()) return;
       setErrorMsg(err.message);
       setStatus('error');
     }
@@ -52,17 +62,23 @@ export default function ProductsPage({ onOpenBook, onToast, onNavigate }) {
 
   useEffect(() => {
     load();
+    return () => requests.current.cancel();
+  }, [load]);
+
+  useEffect(() => {
+    let active = true;
     import('../services/supabase.js').then(async ({ supabase }) => {
       if (!supabase) return;
       const { data } = await supabase.from('catalog_overrides').select('*');
-      if (data?.length) {
+      if (active && data?.length) {
         const map = {};
         data.forEach((d) => { map[d.book_id] = { price: d.price, discount: d.discount, hidden: d.hidden }; });
         writeJson('perpuskita-catalog-overrides', { ...readJson('perpuskita-catalog-overrides', {}), ...map });
-        load();
+        setOverrideRevision(value => value + 1);
       }
     }).catch(() => {});
-  }, [load]);
+    return () => { active = false; };
+  }, []);
 
   // Buku hasil upload user/admin (koleksi lokal) ikut tampil di Produk,
   // di depan katalog Open Library. Kategori lokal dipetakan ke chip
@@ -91,11 +107,16 @@ export default function ProductsPage({ onOpenBook, onToast, onNavigate }) {
       seenTitle.add(key);
       return true;
     });
+    // Prefer explicit science subjects when the provider supplies them.
+    // Keep unknown metadata and preserve the provider's order within each group.
+    const ranked = !kw && category === 'science'
+      ? [...deduped].sort((a, b) => scienceScore(b) - scienceScore(a))
+      : deduped;
     const overrides = readJson('perpuskita-catalog-overrides', {});
-    return [...local, ...deduped.filter((b) => !seen.has(b.id) && !overrides[b.id]?.hidden)].filter((b) =>
+    return [...local, ...ranked.filter((b) => !seen.has(b.id) && !overrides[b.id]?.hidden)].filter((b) =>
       filter === 'semua' ? true : filter === 'gratis' ? isFreeBook(b) : !isFreeBook(b),
     );
-  }, [books, filter, category, keyword]);
+  }, [books, filter, category, keyword, overrideRevision]);
 
   return (
     <main className="container page-enter">

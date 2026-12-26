@@ -3,8 +3,9 @@
 // Data ringkas datang dari kartu (props), deskripsi lengkap
 // diambil dari API saat halaman dibuka (useEffect + fetch).
 // ============================================================
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { fetchBookDetail } from '../services/api.js';
+import { isCatalogBookId, resolveBookDetail } from '../utils/bookResolver.js';
 import { useBorrow } from '../context/BorrowContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { ErrorState } from '../components/StatusViews.jsx';
@@ -12,37 +13,40 @@ import Book3D from '../components/Book3D.jsx';
 import LibraryMap from '../components/LibraryMap.jsx';
 import { shelfLocation } from '../services/location.js';
 import Stars from '../components/Stars.jsx';
+import ReviewForm from '../components/ReviewForm.jsx';
 import { joinWaitlist, getOrders, getDiscussions, addDiscussion } from '../services/store.js';
 import { bookRating, getReviews, addReview } from '../services/reviews.js';
 import { logActivity } from '../services/store.js';
 
-export default function BookDetailPage({ book, onBack, onToast, onNavigate }) {
+export default function BookDetailPage({ book, initialDetail, onBack, onToast, onNavigate }) {
   const { addBook, isBorrowed } = useBorrow();
   const { user } = useAuth();
-  const [detail, setDetail] = useState(null);
-  const [status, setStatus] = useState('loading');
+  const localBook = !isCatalogBookId(book.id);
+  const [detail, setDetail] = useState(initialDetail || (localBook ? book : null));
+  const [status, setStatus] = useState(initialDetail || localBook ? 'success' : 'loading');
+  const [attempt, retry] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
   const [showMap, setShowMap] = useState(false);
   const [reviews, setReviews] = useState(() => getReviews(book.id));
-  const [myStars, setMyStars] = useState(5);
-  const [myComment, setMyComment] = useState('');
   const loc = shelfLocation(book);
 
-  const load = useCallback(async () => {
+  useEffect(() => {
+    if (initialDetail || localBook) return;
+    const controller = new AbortController();
+    let active = true;
     setStatus('loading');
-    try {
-      const data = await fetchBookDetail(book.id);
-      setDetail(data);
+    resolveBookDetail(book.id, fetchBookDetail, { signal: controller.signal }).then(result => {
+      if (!active) return;
+      if (result.status !== 'ready') throw new Error('Detail buku tidak ditemukan.');
+      setDetail(result.book);
       setStatus('success');
-    } catch (err) {
+    }).catch(err => {
+      if (!active) return;
       setErrorMsg(err.message);
       setStatus('error');
-    }
-  }, [book.id]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+    });
+    return () => { active = false; controller.abort(); };
+  }, [book.id, initialDetail, localBook, attempt]);
 
   const borrowed = isBorrowed(book.id);
 
@@ -84,7 +88,7 @@ export default function BookDetailPage({ book, onBack, onToast, onNavigate }) {
               <div className="skeleton-line short shimmer" />
             </div>
           )}
-          {status === 'error' && <ErrorState message={errorMsg} onRetry={load} />}
+          {status === 'error' && <ErrorState message={errorMsg} onRetry={() => retry(n => n + 1)} />}
           {status === 'success' && (
             <>
               <h2>Deskripsi</h2>
@@ -92,7 +96,7 @@ export default function BookDetailPage({ book, onBack, onToast, onNavigate }) {
                 {detail.description ||
                   'Deskripsi belum tersedia di Open Library untuk buku ini.'}
               </p>
-              {detail.subjects.length > 0 && (
+              {Array.isArray(detail?.subjects) && detail.subjects.length > 0 && (
                 <>
                   <h2>Subjek</h2>
                   <div className="category-row">
@@ -146,31 +150,12 @@ export default function BookDetailPage({ book, onBack, onToast, onNavigate }) {
           </ul>
         )}
         {user ? (
-          <form
-            className="review-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              addReview(book, user, myStars, myComment);
-              logActivity(user.name, `Mengulas buku: ${book.title} (${myStars} bintang)`);
-              setReviews(getReviews(book.id));
-              setMyComment('');
-              onToast('Ulasanmu terbit Terima kasih!');
-            }}
-          >
-            <h3>Tulis Ulasanmu</h3>
-            <div className="review-pick" aria-label="Pilih bintang">
-              {[1, 2, 3, 4, 5].map((n) => (
-                <button key={n} type="button"
-                  className={n <= myStars ? 'picked' : ''}
-                  aria-label={`${n} bintang`}
-                  onClick={() => setMyStars(n)}></button>
-              ))}
-            </div>
-            <textarea rows="3" value={myComment}
-              placeholder="Bagaimana pendapatmu tentang buku ini?"
-              onChange={(e) => setMyComment(e.target.value)} />
-            <button type="submit" className="btn btn-primary">Kirim Ulasan</button>
-          </form>
+          <ReviewForm onSubmit={({ stars, comment }) => {
+            addReview(book, user, stars, comment);
+            logActivity(user.name, `Mengulas buku: ${book.title} (${stars} bintang)`);
+            setReviews(getReviews(book.id));
+            onToast('Ulasanmu terbit. Terima kasih!');
+          }} />
         ) : (
           <p>
             <button type="button" className="link-btn"

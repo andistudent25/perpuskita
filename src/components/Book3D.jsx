@@ -12,37 +12,25 @@
 //   dan bisa dibalik satu-satu dengan tombol Berikutnya /
 //   Sebelumnya. Lembar yang sudah dibalik menumpuk di kiri.
 // ============================================================
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { coverUrl } from '../services/api.js';
 import { bookPullSound, pageFlipSound } from '../services/sounds.js';
 import { useAuth } from '../context/AuthContext.jsx';
-
-// Bagi teks deskripsi menjadi potongan per halaman (~260 karakter,
-// dipotong di batas kata supaya tidak ada kata terbelah).
-function splitIntoPages(raw, size = 260) {
-  const text = String(raw || '').replace(/<[^>]+>/g, ' ');
-  const words = text.split(/\s+/).filter(Boolean);
-  const pages = [];
-  let current = '';
-  for (const word of words) {
-    if ((current + ' ' + word).trim().length > size && current) {
-      pages.push(current.trim());
-      current = word;
-    } else {
-      current += ' ' + word;
-    }
-  }
-  if (current.trim()) pages.push(current.trim());
-  return pages.slice(0, 10); // maksimal 10 halaman isi (5 lembar)
-}
+import { splitIntoPages } from '../utils/readerPages.js';
 
 export default function Book3D({ book, description, autoOpen = false, onNeedLogin }) {
   const { user } = useAuth();
+  return <BookReader book={book} description={description} autoOpen={autoOpen}
+    onNeedLogin={onNeedLogin} member={Boolean(user)} />;
+}
+
+export function BookReader({ book, description, autoOpen = false, onNeedLogin, member = false }) {
   // Pengunjung tanpa akun: baca dibatasi 5 halaman (2 lembar dibalik).
-  const maxFlipped = user ? Infinity : 2;
+  const maxFlipped = member ? Infinity : 2;
   const [fontScale, setFontScale] = useState(() => Number(localStorage.getItem('perpuskita-read-font')) || 1);
   const [open, setOpen] = useState(autoOpen);
   const [flipped, setFlipped] = useState(0); // jumlah lembar yang sudah dibalik
+  useEffect(() => { setFlipped(0); }, [description, book.id]);
   const cover = coverUrl(book.coverId, 'L');
 
   const fallbackText =
@@ -92,14 +80,14 @@ export default function Book3D({ book, description, autoOpen = false, onNeedLogi
             <span
               key={i}
               className={`book3d-leaf ${i < flipped ? 'book3d-leaf-flipped' : ''}`}
-              style={{ zIndex: i < flipped ? 10 + i : 20 - i }}
+              style={{ zIndex: i < flipped ? i + 1 : leaves.length * 2 - i + 1 }}
             >
               <span className="book3d-leaf-face book3d-leaf-front">
-                <span className="book3d-page-text">{front}</span>
+                <span className="book3d-page-text" tabIndex={open && i === flipped ? 0 : -1} onClick={e => { if (open) e.stopPropagation(); }} onKeyDown={e => e.stopPropagation()}>{front}</span>
                 <span className="book3d-page-foot">{i * 2 + 1}</span>
               </span>
               <span className="book3d-leaf-face book3d-leaf-back">
-                <span className="book3d-page-text">{back}</span>
+                <span className="book3d-page-text" tabIndex={open && i === flipped - 1 ? 0 : -1} onClick={e => { if (open) e.stopPropagation(); }} onKeyDown={e => e.stopPropagation()}>{back}</span>
                 <span className="book3d-page-foot">{i * 2 + 2}</span>
               </span>
             </span>
@@ -152,7 +140,7 @@ export default function Book3D({ book, description, autoOpen = false, onNeedLogi
           </button>
           <span className="book3d-page-indicator">
             Lembar {flipped} dari {leaves.length}
-            {!user && flipped >= maxFlipped ? ' · batas 5 halaman pengunjung' : ''}
+            {!member && flipped >= maxFlipped ? ' · batas 5 halaman pengunjung' : ''}
           </span>
           <button
             type="button"
