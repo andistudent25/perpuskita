@@ -2243,6 +2243,25 @@ html, body, #root { min-width: 0; }
 .book3d-controls { gap: .35rem; flex-wrap: nowrap; }
 .book3d-controls .btn { padding: .5rem .6rem; white-space: nowrap; }
 .book3d-page-indicator { text-align: center; min-width: 0; }
+
+/* Keep every dashboard menu item reachable on shorter desktop screens. */
+@media (min-width: 821px) {
+  .admin-sidebar, .user-sidebar {
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    scrollbar-width: thin;
+    scrollbar-color: #527466 transparent;
+  }
+  .admin-sidebar::-webkit-scrollbar, .user-sidebar::-webkit-scrollbar {
+    display: block;
+    width: 6px;
+  }
+  .admin-sidebar .admin-menu, .user-sidebar .admin-menu,
+  .admin-sidebar .admin-sidebar-foot, .user-sidebar .admin-sidebar-foot {
+    flex: 0 0 auto;
+    overflow: visible;
+  }
+}
 .detail-reviews form { display: flex; gap: .6rem; align-items: center; }
 .detail-reviews form input { min-width: 0; flex: 1; }
 :root[data-theme="dark"] :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select) {
@@ -2270,3 +2289,5 @@ html, body, #root { min-width: 0; }
   .book3d-controls .btn { padding: .4rem; font-size: .85rem; }
   .book3d-page-indicator { font-size: .8rem; }
 }
+
+.users-table th,.users-table td{text-align:center;vertical-align:middle}
