@@ -674,8 +674,8 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
                   <td>{u.name}</td>
                   <td>{u.email}</td>
                   <td>{u.role.toUpperCase()}</td>
-                  <td>{u.blocked ? 'DIBLOKIR' : 'AKTIF'}</td>
-                  <td style={{whiteSpace:'nowrap'}}><button type="button" className="btn btn-ghost" title={u.role==='admin'?'Jadikan User':'Jadikan Admin'} onClick={async()=>{const {supabase}=await import('../services/supabase.js'); if(!supabase)return; const role=u.role==='admin'?'user':'admin'; const {error}=await supabase.from('profiles').update({role}).eq('id',u.id); if(error)alert(error.message); else window.location.reload();}}>{u.role==='admin'?'Jadikan User':'Jadikan Admin'}</button></td>
+                  <td>{u.status==='blocked'||u.blocked ? 'DIBLOKIR' : 'AKTIF'}</td>
+                  <td style={{whiteSpace:'nowrap'}}>{u.role!=='admin' && <><button type="button" className="btn btn-ghost" title="Blokir" aria-label="Blokir" onClick={{async()=>{const {supabase}=await import('../services/supabase.js'); const {error}=await supabase.from('profiles').update({status:'blocked'}).eq('id',u.id); if(error)alert(error.message); else window.location.reload();}}}>⊘</button><button type="button" className="btn btn-ghost" title="Aktifkan" aria-label="Aktifkan" onClick={{async()=>{const {supabase}=await import('../services/supabase.js'); const {error}=await supabase.from('profiles').update({status:'active'}).eq('id',u.id); if(error)alert(error.message); else window.location.reload();}}}>✓</button><button type="button" className="btn btn-ghost" title="Hapus" aria-label="Hapus" onClick={{async()=>{const {supabase}=await import('../services/supabase.js'); if(!window.confirm('Hapus pengguna ini?'))return; const {error}=await supabase.from('profiles').delete().eq('id',u.id); if(error)alert(error.message); else window.location.reload();}}}>🗑</button></>}</td>
                 </tr>
               ))}
               </tbody>
