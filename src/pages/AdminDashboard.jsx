@@ -71,12 +71,12 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
           return;
         }
         const { data, error } = await supabase.from('profiles')
-          .select('id,name,email,role,photo_url').order('created_at', { ascending: false });
+          .select('id,name,email,role,photo_url,status').order('created_at', { ascending: false });
         if (error) throw error;
         if (!active) return;
         setUsers((data || []).map((profile) => ({
           id: profile.id, name: profile.name || '', email: profile.email || '',
-          role: profile.role === 'admin' ? 'admin' : 'user', photo: profile.photo_url,
+          role: profile.role === 'admin' ? 'admin' : 'user', photo: profile.photo_url, status: profile.status,
         })));
         setUsersStatus('ready');
       } catch {
