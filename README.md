@@ -24,7 +24,7 @@ PerpusKita adalah aplikasi perpustakaan kampus berbasis web untuk menjelajahi ka
 | Dashboard User | <img src="docs/screenshots/user-dashboard-390x844-mock.png" alt="Dashboard User mobile" width="160"> | <img src="docs/screenshots/user-dashboard-1366x768-mock.png" alt="Dashboard User desktop" width="360"> |
 | Dashboard Admin | <img src="docs/screenshots/admin-dashboard-390x844-mock.png" alt="Dashboard Admin mobile" width="160"> | <img src="docs/screenshots/admin-dashboard-1366x768-mock.png" alt="Dashboard Admin desktop" width="360"> |
 
-Halaman publik menggunakan tangkapan aplikasi lokal. Dashboard User dan Admin menggunakan data contoh dari fixture lokal. Lihat [daftar screenshot](docs/screenshots/SCREENSHOT-MANIFEST.md) dan [ringkasan hasil UI/UX](docs/UI-UX-RESULTS.md).
+Halaman publik menggunakan tangkapan aplikasi lokal. Dashboard User dan Admin menggunakan data contoh dari fixture lokal.
 
 ## Fitur
 
@@ -36,7 +36,89 @@ Halaman publik menggunakan tangkapan aplikasi lokal. Dashboard User dan Admin me
 
 ## Teknologi
 
-React 18, Vite 6, CSS, Three.js, Open Library API, dan Supabase JavaScript SDK.
+React 18, Vite 6, CSS, Three.js, Open Library API, Supabase JavaScript SDK, Cloudflare Turnstile, dan Vercel.
+
+## API yang Digunakan
+
+### Open Library
+
+Layanan katalog menggunakan alamat dasar Open Library. `src/services/api.js` menyediakan batas hasil bawaan 24 dan dapat menerima alamat dasar dari konfigurasi lokal.
+
+| Metode dan endpoint | Kegunaan |
+| --- | --- |
+| `GET /search.json?q={query}&limit=24&fields=...` | Mencari buku berdasarkan kata kunci. |
+| `GET /subjects/{subjek}.json?limit=24` | Mengambil buku menurut subjek. |
+| `GET /works/{id}.json` | Mengambil detail karya, termasuk deskripsi dan subjek. |
+| `GET /authors/{id}.json` | Mengambil nama penulis untuk detail buku. |
+| `https://covers.openlibrary.org/b/id/{coverId}-M.jpg` | Menampilkan sampul ukuran sedang. |
+
+### Supabase dan Cloudflare Turnstile
+
+Supabase menyediakan autentikasi dan penyimpanan data aplikasi. Alur antarmuka mencakup pendaftaran, masuk, verifikasi OTP 8 digit, reset kata sandi, dan keluar. Cloudflare Turnstile dapat ditampilkan pada formulir autentikasi jika dikonfigurasi.
+
+Skema SQL proyek mendefinisikan `profiles`, `books`, `orders`, `proposals`, `reviews`, `loans`, `catalog_overrides`, `favorites`, `categories`, dan `notifications`. Layanan frontend menggunakan data sesuai fitur yang tersedia. Bucket Storage yang dirujuk adalah `perpuskita-files`. Sebagian fitur, termasuk ulasan dan preferensi, masih menggunakan penyimpanan lokal browser.
+
+## Design System
+
+Tema antarmuka menggunakan mode gelap tetap dengan aksen hijau dan emas. Token mode gelap dari `src/index.css` meliputi
+
+| Token | Nilai | Penggunaan |
+| --- | --- | --- |
+| `--bg` | `#14171d` | Latar halaman |
+| `--surface` | `#1e232d` | Permukaan kartu dan formulir |
+| `--text` | `#ece7db` | Teks utama |
+| `--muted` | `#9aa3b2` | Teks sekunder |
+| `--primary` | `#2fae8f` | Aksi utama |
+| `--primary-dark` | `#248a70` | Variasi hijau |
+| `--accent` | `#e8a33d` | Aksen emas |
+| `--border` | `#333a47` | Batas elemen |
+| `--error` | `#f28b82` | Pesan kesalahan |
+
+Antarmuka memakai ikon SVG dan gaya CSS, serta beberapa simbol teks pada kontrol. Tata letak menyesuaikan ponsel, tablet, laptop, dan desktop. Tabel dashboard dapat digeser menyamping pada layar sempit.
+
+## Inventaris Komponen
+
+### Komponen `src/components/`
+
+| Komponen | Fungsi |
+| --- | --- |
+| `AppDialog` | Dialog aplikasi dengan pengelolaan fokus dan penutupan. |
+| `Book3D` | Pembaca buku dengan halaman yang dapat dibalik. |
+| `BookCard` | Kartu ringkasan buku. |
+| `Bookshelf` | Tampilan rak buku. |
+| `CategoryFilter` | Pemilihan kategori katalog. |
+| `ErrorBoundary` | Tampilan cadangan saat komponen mengalami error. |
+| `Header` | Navigasi utama dan menu responsif. |
+| `LibraryMap` | Denah lokasi rak perpustakaan. |
+| `LibraryRoom` | Tampilan ruang perpustakaan. |
+| `MemberCard` | Kartu anggota digital. |
+| `QrLink` | Tautan atau tampilan QR. |
+| `RatingPicker` | Pemilihan nilai rating. |
+| `Recommendations` | Rekomendasi buku. |
+| `ReviewForm` | Formulir ulasan. |
+| `SearchBar` | Input pencarian buku. |
+| `Stars` | Tampilan rating bintang. |
+| `StatusViews` | Tampilan loading, error, dan data kosong. |
+| `Toast` | Notifikasi singkat. |
+
+### Halaman `src/pages/`
+
+| Halaman | Fungsi |
+| --- | --- |
+| `AboutPage` | Informasi proyek dan tim. |
+| `AdminDashboard` | Pengelolaan data dan pengaturan admin. |
+| `AuthPage` | Masuk, daftar, dan pemulihan akun. |
+| `BookDetailPage` | Detail dan informasi buku. |
+| `BorrowPage` | Daftar dan formulir pengajuan pinjaman. |
+| `CartPage` | Tampilan keranjang dan pesanan. |
+| `DashboardPage` | Memilih dashboard sesuai peran. |
+| `DetailRoute` | Memuat buku berdasarkan alamat detail. |
+| `HomePage` | Beranda aplikasi. |
+| `ProductsPage` | Katalog, pencarian, dan filter. |
+| `ProposalPage` | Formulir usulan buku. |
+| `Room3DPage` | Perpustakaan virtual dengan Three.js. |
+| `StatsPage` | Statistik katalog. |
+| `UserDashboard` | Ringkasan dan layanan akun pengguna. |
 
 ## Menjalankan secara lokal
 
@@ -58,6 +140,18 @@ npm run preview
 ```
 
 Fixture dashboard lokal dapat dijalankan dengan `npm run dev -- --config tests/vite.ui-fixtures.config.js`, lalu buka `/tests/dashboard-fixture.html?role=admin` atau `?role=user`. Fixture menggunakan data contoh tanpa koneksi backend.
+
+## Deploy
+
+Proyek terhubung ke Vercel melalui GitHub. Pada konfigurasi proyek yang menggunakan `main` sebagai Production Branch, push atau merge ke `main` memicu deployment ulang otomatis. Branch lain dapat menghasilkan Preview Deployment.
+
+Gunakan preset Vite, perintah build `npm run build`, dan direktori output `dist`. Nama variabel lingkungan yang digunakan di Vercel meliputi
+
+- `VITE_SUPABASE_URL`
+- `VITE_SUPABASE_ANON_KEY`
+- `VITE_TURNSTILE_SITE_KEY`
+
+Isi nilainya melalui pengaturan proyek Vercel sesuai lingkungan yang dituju. Setelah deployment, periksa status Ready dan buka [demo](https://perpuskita.vercel.app/) untuk memastikan halaman dapat dimuat.
 
 ## Batasan
 
