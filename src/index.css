@@ -2139,19 +2139,27 @@ html,body{overflow-x:clip}
 
 .team-item,.demo-qr{background:linear-gradient(160deg,#123527,#0b241a)!important;border:1px solid rgba(212,175,55,.4)!important;color:#f5ecd7!important;border-radius:16px!important;padding:1rem!important}.team-item strong,.team-item span{color:#f5ecd7!important}
 
-.settings-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:1rem;margin:1rem 0}.settings-cards .admin-card{display:grid;gap:.7rem;align-content:start}.settings-cards h3{margin:0}.settings-cards input[type=file]{max-width:100%}
-.settings-cards .admin-card{padding:1rem}
-
-.settings-layout{display:flex;flex-direction:column}.settings-layout .admin-form{order:1}.settings-layout .settings-cards{order:2}.settings-layout h2{order:3}.settings-cards .admin-card:first-child{order:2}.settings-cards .admin-card:last-child{order:1}
-.settings-cards{grid-template-columns:1fr}
-.settings-layout{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(240px,.8fr);gap:1.2rem;align-items:start}
-.settings-layout>h1{grid-column:1/-1;order:0}
-.settings-layout>h2{grid-column:1/-1;order:1;margin:0}
-.settings-layout>.admin-user-actions{grid-column:1/-1;order:2}
-.settings-layout>.admin-form{order:3}
-.settings-layout>.settings-cards{order:4;display:grid;gap:1rem}
-@media(max-width:900px){.settings-layout{grid-template-columns:1fr}}
-.settings-layout{grid-template-columns:minmax(0,1.15fr) minmax(320px,1fr)}
+/* Settings use document order on narrow screens and a two-column grid when space allows. */
+.settings-layout {
+  display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 1rem 1.2rem; align-items: start; max-width: 1100px;
+}
+.settings-layout > h1, .settings-layout > h2, .settings-layout > .admin-user-actions { grid-column: 1 / -1; }
+.settings-layout > h2 { margin: .4rem 0 0; }
+.settings-layout > .admin-form { grid-column: 1; grid-row: 4; }
+.settings-layout > .settings-cards { grid-column: 2; grid-row: 4; }
+.settings-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; min-width: 0; }
+.settings-cards .admin-card { display: grid; gap: .7rem; align-content: start; padding: 1rem; min-width: 0; }
+.settings-cards h3, .settings-cards p { margin: 0; overflow-wrap: anywhere; }
+.settings-layout .admin-form, .settings-layout .admin-form label { min-width: 0; }
+.settings-layout .admin-form input:not([type=checkbox]), .settings-cards input[type=file] { width: 100%; min-width: 0; max-width: 100%; }
+.settings-layout .admin-form .admin-check { display: flex; align-items: center; }
+.settings-layout .admin-check input { flex: 0 0 auto; }
+.settings-layout .admin-form button { width: fit-content; max-width: 100%; white-space: normal; }
+@media (max-width: 900px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); }
+  .settings-layout > .admin-form, .settings-layout > .settings-cards { grid-column: 1; grid-row: auto; }
+}
 .recent-loans-table{width:100%!important;table-layout:fixed}
 .recent-loans-table th:first-child,.recent-loans-table td:first-child{width:48px!important;min-width:48px!important;max-width:48px!important;text-align:center}
 .recent-loans-table th:nth-child(2),.recent-loans-table td:nth-child(2){width:38%}
@@ -2206,7 +2214,7 @@ button, input, select, textarea { max-width: 100%; }
   }
   .admin-menu, .user-menu { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .admin-main, .user-main { width: 100%; min-width: 0; padding: 1rem .85rem !important; }
-  .admin-stats, .stat-cards, .settings-cards { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .admin-stats, .stat-cards { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
   .admin-bars { max-width: 100%; }
   .admin-bar-row { grid-template-columns: minmax(72px, 105px) minmax(0, 1fr) 30px; gap: .45rem; }
   .book-grid, .product-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
@@ -2215,7 +2223,7 @@ button, input, select, textarea { max-width: 100%; }
 }
 @media (max-width: 420px) {
   .admin-menu, .user-menu { grid-template-columns: minmax(0, 1fr); }
-  .admin-stats, .stat-cards, .settings-cards { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .admin-stats, .stat-cards { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
   .book-grid, .product-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; }
   .admin-main, .user-main { padding-inline: .65rem !important; }
   .admin-form, .auth-card, .modal-card { max-width: 100%; padding: 1rem; }
@@ -2291,3 +2299,33 @@ html, body, #root { min-width: 0; }
 }
 
 .users-table th,.users-table td{text-align:center;vertical-align:middle}
+
+/* Admin navigation disclosure on mobile. Desktop keeps the full sidebar. */
+.admin-menu-toggle { display: none; }
+.admin-navigation { display: contents; }
+@media (max-width: 820px) {
+  .admin-sidebar:not(.user-sidebar) { gap: .65rem; }
+  .admin-sidebar:not(.user-sidebar) .admin-profile-chip { padding: .5rem .7rem; min-width: 0; }
+  .admin-sidebar:not(.user-sidebar) .admin-profile-chip :is(img, .admin-avatar-fallback) { width: 36px; height: 36px; }
+  .admin-sidebar:not(.user-sidebar) .admin-profile-chip div { min-width: 0; overflow-wrap: anywhere; }
+  .admin-menu-toggle { display: inline-flex; justify-content: flex-start; min-height: 44px; }
+  .admin-navigation:not(.is-open) { display: none; }
+  .admin-navigation.is-open { display: grid; gap: .6rem; }
+  .admin-navigation .admin-menu { grid-template-columns: minmax(0, 1fr); overflow: visible; }
+  .admin-navigation :is(button, .btn) { min-height: 44px; }
+}
+.admin-menu-toggle:focus-visible, .admin-navigation button:focus-visible { outline: 2px solid #31b99f; outline-offset: 2px; }
+.visually-hidden-file {
+  position: absolute; width: 1px; height: 1px; padding: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+.settings-layout label:focus-within { outline: 2px solid #31b99f; outline-offset: 2px; }
+.app-dialog {
+  position: fixed; inset: 0; margin: auto; padding: 0; border: 0;
+  width: min(640px, calc(100% - 2rem)); max-width: none;
+  max-height: calc(100dvh - 2rem); overflow: auto; background: transparent; color: inherit;
+}
+.app-dialog::backdrop { background: rgba(0, 0, 0, .65); }
+.app-dialog > .modal-card, .app-dialog > .admin-form { width: 100%; margin: 0; }
+.app-dialog:has(.qris-modal-card) { width: min(340px, calc(100% - 2rem)); }
+.app-dialog .qris-modal-card { max-height: calc(100dvh - 2rem); overflow: auto; }

@@ -12,7 +12,7 @@
 // Halaman dimuat lazy supaya katalog utama tetap ringan.
 // ============================================================
 import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import AppDialog from '../components/AppDialog.jsx';
 import * as THREE from 'three';
 import { coverUrl, fetchBookDetail, fetchBooksBySubject } from '../services/api.js';
 import Book3D from '../components/Book3D.jsx';
@@ -58,10 +58,14 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
   const [readerOpen, setReaderOpen] = useState(false);
   const [fineQris, setFineQris] = useState(null);
   const [nearAdmin, setNearAdmin] = useState(false);
+  const [floatDismissed, setFloatDismissed] = useState(false);
+  const deskButton = useRef(null);
   const [selectedDesc, setSelectedDesc] = useState(null);
   const [aimLabel, setAimLabel] = useState('');
   const [zone, setZone] = useState('Pintu Masuk');
   const [adminOpen, setAdminOpen] = useState(false);
+  const readerPanel = useRef(null);
+  const servicePanel = useRef(null);
   const [adminTab, setAdminTab] = useState('upload');
   const [touring, setTouring] = useState(false);
   const [muted, setMutedState] = useState(isMuted());
@@ -88,9 +92,44 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
       onNavigate?.('login');
       return;
     }
+    setFloatDismissed(false);
     if (tab) setAdminTab(tab);
     setAdminOpen(true);
   }
+
+  useEffect(() => {
+    const panel = readerOpen ? readerPanel.current : adminOpen ? servicePanel.current : null;
+    if (!panel) return;
+    const previous = document.activeElement;
+    panel.querySelector('button')?.focus({ preventScroll: true });
+    const onKey = (event) => {
+      if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (readerOpen) setReaderOpen(false);
+      else setAdminOpen(false);
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('keydown', onKey, true);
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, [readerOpen, adminOpen]);
+
+  useEffect(() => {
+    if (!nearAdmin) setFloatDismissed(false);
+  }, [nearAdmin]);
+
+  useEffect(() => {
+    if (!nearAdmin || floatDismissed || adminOpen || readerOpen) return;
+    const onKey = (event) => {
+      if (event.key !== 'Escape') return;
+      setFloatDismissed(true);
+      deskButton.current?.focus({ preventScroll: true });
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [nearAdmin, floatDismissed, adminOpen, readerOpen]);
 
   useEffect(() => {
     localStorage.setItem(CUSTOM_KEY, JSON.stringify(customBooks));
@@ -306,6 +345,7 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
           {touring ? 'Tur berjalan… (Esc untuk berhenti)' : '▶ Tur Perpustakaan'}
         </button>{' '}
         <button
+          ref={deskButton}
           type="button"
           className="btn btn-ghost"
           onClick={() => openAdmin('upload')}
@@ -402,7 +442,7 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
         </div>
 
         {selected && readerOpen && (
-          <div className="reader-panel" role="dialog" aria-label={`Membaca ${selected.title}`}>
+          <div ref={readerPanel} className="reader-panel" role="dialog" aria-label={`Membaca ${selected.title}`}>
             <button
               type="button"
               className="reader-close"
@@ -519,8 +559,8 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
           </div>
         )}
 
-        {nearAdmin && !adminOpen && !readerOpen && (
-          <div className="admin-float" role="menu" aria-label="Layanan meja admin">
+        {nearAdmin && !floatDismissed && !adminOpen && !readerOpen && (
+          <nav className="admin-float" aria-label="Layanan meja admin">
             <span className="admin-float-title">Meja Admin</span>
             <button type="button" onClick={() => openAdmin('upload')}>
               ↑ Terbitkan / Upload Buku
@@ -544,11 +584,11 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
             <button type="button" onClick={() => openAdmin('beli')}>
               Beli Buku
             </button>
-          </div>
+          </nav>
         )}
 
         {adminOpen && (
-          <div className="admin-panel" role="dialog" aria-label="Meja admin perpustakaan">
+          <div ref={servicePanel} className="admin-panel" role="dialog" aria-label="Meja admin perpustakaan">
             <div className="admin-head">
               <h2>Meja Admin / Sirkulasi</h2>
               <button type="button" className="btn btn-ghost" onClick={() => setAdminOpen(false)}>
@@ -694,8 +734,7 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
                   </ul>
                 )}
                 <p className="book-meta">Tarif denda Rp1.000 per hari keterlambatan.</p>
-                {fineQris && createPortal(
-                  <div className="qris-modal" role="dialog" aria-label="Pembayaran denda QRIS">
+                {fineQris && <AppDialog label="Pembayaran denda QRIS" onClose={() => setFineQris(null)}>
                     <div className="qris-modal-card">
                       <p className="cart-total">{formatRupiah(loanFine(fineQris))}</p>
                       <img src="/qris-perpuskita.png" alt="QRIS PerpusKita" />
@@ -703,7 +742,7 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
                       <p className="book-meta">Menunggu pembayaran…</p>
                       <button type="button" className="btn btn-ghost" onClick={() => setFineQris(null)}>Batal</button>
                     </div>
-                  </div>, document.body)}
+                  </AppDialog>}
               </div>
             )}
 

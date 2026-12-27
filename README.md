@@ -4,9 +4,7 @@ PerpusKita adalah aplikasi perpustakaan kampus berbasis web untuk menjelajahi ka
 
 ## Demo
 
-Live demo akan ditambahkan setelah URL deployment Vercel tersedia.
-
-<!-- Ganti kalimat di atas dengan tautan Vercel yang telah diverifikasi oleh pemilik. -->
+[PerpusKita di Vercel](https://perpuskita.vercel.app/) menampilkan versi yang telah dideploy. Perbaikan UI lokal pada tangkapan di bawah belum dideploy.
 
 ## Tangkapan layar
 
@@ -19,6 +17,23 @@ Live demo akan ditambahkan setelah URL deployment Vercel tersedia.
 | Perpustakaan 3D | ![Perpustakaan 3D mobile](docs/screenshots/library-3d-mobile-390x844.png) | ![Perpustakaan 3D desktop](docs/screenshots/library-3d-desktop-1366x768.png) |
 
 Gambar diambil dari preview aplikasi lokal tanpa akun masuk. Rincian pengambilan tersedia di [manifest screenshot](docs/screenshots/SCREENSHOT-MANIFEST.md).
+
+### Dashboard User
+
+Ringkasan dan menu menyediakan akses ke pinjaman, usulan, buku, pesanan, favorit, profil, dan pengaturan akun. Tangkapan berikut menggunakan data contoh lokal.
+
+| Mobile | Desktop |
+| --- | --- |
+| ![Dashboard User mobile](docs/screenshots/user-dashboard-390x844-mock.png) | ![Dashboard User desktop](docs/screenshots/user-dashboard-1366x768-mock.png) |
+
+### Dashboard Admin
+
+Dashboard menyediakan menu koleksi, pinjaman, pesanan, usulan, pengguna, kategori, statistik, dan pengaturan. Menu Admin dapat dibuka pada layar kecil. Tangkapan menggunakan data contoh lokal.
+
+| Mobile | Desktop |
+| --- | --- |
+| ![Dashboard Admin mobile](docs/screenshots/admin-dashboard-390x844-mock.png) | ![Dashboard Admin desktop](docs/screenshots/admin-dashboard-1366x768-mock.png) |
+| ![Pengaturan Admin mobile](docs/screenshots/admin-settings-390x844-mock.png) | ![Pengaturan Admin desktop](docs/screenshots/admin-settings-1366x768-mock.png) |
 
 ## Fitur
 
@@ -54,6 +69,8 @@ node --test tests/*.test.js
 npm run build
 npm run preview
 ```
+
+Fixture dashboard lokal dapat dijalankan dengan `npm run dev -- --config tests/vite.ui-fixtures.config.js`, lalu buka `/tests/dashboard-fixture.html?role=admin` atau `?role=user`. Fixture memakai data contoh tanpa koneksi backend.
 
 Preview menyajikan hasil build lokal. Pengujian unit menggunakan data uji dan mock. Pengujian yang menulis ke backend memerlukan lingkungan staging terisolasi.
 
