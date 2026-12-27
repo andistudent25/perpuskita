@@ -8,7 +8,17 @@ export default defineConfig({
   plugins: [{
     name: 'proposal-fixture-only',
     enforce: 'pre',
+    transform(code, id) {
+      if (id.endsWith('/pages/Room3DPage.jsx')) {
+        return code.replace('}, apiRef);', `}, apiRef, { initialPose: new URLSearchParams(location.search).get('pose') === 'desk'
+          ? { position: [8, 1.65, 13.5], yaw: 0, pitch: 0 }
+          : new URLSearchParams(location.search).has('pose')
+          ? { position: [-8.4, 1.65, 4.3], yaw: Math.PI / 2, pitch: -0.44 } : undefined });`);
+      }
+    },
     resolveId(source, importer) {
+      if (importer?.endsWith('/pages/AdminDashboard.jsx') && source === '../services/api.js') return fixture('admin-api.js');
+      if (importer?.endsWith('/pages/CartPage.jsx') && source === '../services/api.js') return fixture('payment-api.js');
       if (importer?.endsWith('/pages/StatsPage.jsx') && source === '../services/api.js') return fixture('stats-api.js');
       if (importer?.endsWith('/pages/Room3DPage.jsx') && source === '../services/api.js') return fixture('room-api.js');
       if (importer?.endsWith('/pages/ProductsPage.jsx')) {

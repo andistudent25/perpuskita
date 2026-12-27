@@ -7,6 +7,7 @@
 // ============================================================
 import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext.jsx';
+import AppDialog from '../components/AppDialog.jsx';
 import { useBorrow, formatRupiah, loanFine } from '../context/BorrowContext.jsx';
 import {
   readJson, writeJson, logActivity, getCategories,
@@ -256,12 +257,12 @@ export default function UserDashboard({ onNavigate, onToast, theme, onToggleThem
         )}
 
         {readingBook && (
-          <div className="modal-backdrop" role="dialog" aria-modal="true">
+          <AppDialog label="Pembaca buku" onClose={() => setReadingBook(null)}>
             <div className="modal-card reader-modal" style={{width:'min(640px,100%)',maxHeight:'85vh',overflowY:'auto'}}>
               <Book3D book={readingBook} description={readingBook.description || readingBook.desc} autoOpen />
               <div className="modal-actions"><button type="button" className="btn btn-primary" onClick={() => setReadingBook(null)}>Tutup</button></div>
             </div>
-          </div>
+          </AppDialog>
         )}
 
         {section === 'orders' && (

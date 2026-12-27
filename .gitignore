@@ -27,3 +27,6 @@ supabase/ADMIN_SETUP.md
 .env
 .env.*
 !/.env.example
+
+# Local UI/UX audit evidence
+/perpuskita-ui-audit/

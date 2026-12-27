@@ -5,9 +5,11 @@
 // persetujuan usulan, pengguna, statistik, pengaturan,
 // catatan aktivitas, dan profil admin (foto + kata sandi).
 // ============================================================
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { supabase } from '../services/supabase.js';
 import { useAuth } from '../context/AuthContext.jsx';
-import { useBorrow, formatRupiah, loanFine } from '../context/BorrowContext.jsx';
+import AppDialog from '../components/AppDialog.jsx';
+import { useBorrow, bookPrice, formatRupiah, loanFine } from '../context/BorrowContext.jsx';
 import {
   readJson, writeJson, getSettings, logActivity, getCategories, getCoupons, saveCoupons,
   ORDERS_KEY, PROPOSALS_KEY, SETTINGS_KEY, ACTIVITY_KEY,
@@ -19,8 +21,24 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
   const { user, logout, updateProfile, changePassword } = useAuth();
   const { loans, cart, items: borrowQueue, returnLoan, extendLoan } = useBorrow();
   const [section, setSection] = useState('overview');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuToggle = useRef(null);
+  const mainPanel = useRef(null);
+  const navigateSection = (next) => {
+    setSection(next);
+    setQuery('');
+    if (window.matchMedia('(max-width: 820px)').matches) {
+      setMenuOpen(false);
+      requestAnimationFrame(() => {
+        mainPanel.current?.focus({ preventScroll: true });
+        mainPanel.current?.scrollIntoView({ block: 'start' });
+      });
+    }
+  };
   const [query, setQuery] = useState('');
   const [users, setUsers] = useState([]);
+  const [usersStatus, setUsersStatus] = useState('loading');
+  const [usersRefresh, setUsersRefresh] = useState(0);
   const [books, setBooks] = useState(() => readJson('perpuskita-custom-books', []));
   const [orders, setOrders] = useState(() => readJson(ORDERS_KEY, []));
   const [proposals, setProposals] = useState(() => readJson(PROPOSALS_KEY, []));
@@ -57,14 +75,38 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
   };
   const [loginHistory] = useState(() => readJson(LOGIN_HISTORY_KEY, []));
 
-  // Read-only user directory. Account provisioning and role changes are not client-side operations.
+  // Keep directory loading and errors separate from the other dashboard data.
+  useEffect(() => {
+    let active = true;
+    setUsersStatus('loading');
+    (async () => {
+      try {
+        const { supabase } = await import('../services/supabase.js');
+        if (!supabase) {
+          if (active) setUsersStatus('unavailable');
+          return;
+        }
+        const { data, error } = await supabase.from('profiles')
+          .select('id,name,email,role,photo_url,status').order('created_at', { ascending: false });
+        if (error) throw error;
+        if (!active) return;
+        setUsers((data || []).map((profile) => ({
+          id: profile.id, name: profile.name || '', email: profile.email || '',
+          role: profile.role === 'admin' ? 'admin' : 'user', photo: profile.photo_url, status: profile.status,
+        })));
+        setUsersStatus('ready');
+      } catch {
+        if (active) setUsersStatus('error');
+      }
+    })();
+    return () => { active = false; };
+  }, [usersRefresh]);
+
   useEffect(() => {
     (async () => {
       try {
         const { supabase } = await import('../services/supabase.js');
         if (!supabase) return;
-        const { data: profiles } = await supabase.from('profiles').select('id,name,email,role,photo_url').order('created_at', { ascending: false });
-        if (profiles) setUsers(profiles.map((profile) => ({ id: profile.id, name: profile.name || '', email: profile.email || '', role: profile.role === 'admin' ? 'admin' : 'user', photo: profile.photo_url })));
         const { data } = await supabase.from('proposals').select('*').order('created_at', { ascending: false });
         const { data: dbOrders } = await supabase.from('orders').select('*').order('created_at', { ascending: false });
         if (dbOrders?.length) setOrders((local) => {
@@ -181,6 +223,12 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
     if (activityText) logActivity(user.name, activityText);
   }
   const saveBooks = (next, text) => save('perpuskita-custom-books', setBooks, next, text);
+  const actionIsNumber = ['price', 'modprice', 'discount'].includes(actionModal?.type);
+  const actionValueValid = !actionModal || actionModal.type === 'delete' ||
+    (actionModal.value.trim() !== '' && (actionIsNumber
+      ? Number.isFinite(Number(actionModal.value)) && Number(actionModal.value) >= 0 &&
+        (actionModal.type !== 'discount' || Number(actionModal.value) <= 90)
+      : true));
   const saveOrders = (next, text) => save(ORDERS_KEY, setOrders, next, text);
   const updateProposalDb = (p, status) => { import('../services/supabase.js').then(async ({ supabase }) => { if (!supabase) return; await supabase.from('proposals').update({ status }).eq('title', p.judul); }).catch(() => {}); };
   const uploadCatalogFile = async (b, f, kind) => { saveOverride(b.id, kind==='cover' ? { coverName: f.name } : { fileName: f.name }); try { const { supabase } = await import('../services/supabase.js'); if (!supabase) return; const path = `${kind}/${b.id}-${Date.now()}-${f.name}`; const { error } = await supabase.storage.from('perpuskita-files').upload(path, f, { upsert: true }); if (error) { onToast('File belum ke storage: bucket belum dibuat'); return; } const { data } = supabase.storage.from('perpuskita-files').getPublicUrl(path); saveOverride(b.id, kind==='cover' ? { coverUrl: data.publicUrl } : { fileUrl: data.publicUrl }); onToast('File tersimpan di storage'); } catch { onToast('Upload storage gagal, nama file tercatat lokal'); } };
@@ -251,7 +299,12 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
 
   return (
     <div className="admin-shell">
-      <aside className="admin-sidebar">
+      <aside className="admin-sidebar" onKeyDown={(event) => {
+        if (event.key === 'Escape' && menuOpen) {
+          setMenuOpen(false);
+          menuToggle.current?.focus();
+        }
+      }}>
         <div className="admin-brand"><img loading="lazy" src="/logo-perpuskita.svg" alt="Logo PerpusKita" width="30" height="30" /> <span>Perpus<em>Kita</em></span></div>
         <div className="admin-profile-chip">
           {user.photo ? (
@@ -268,17 +321,22 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
         <button
           type="button"
           className="admin-notif-btn"
-          onClick={() => setSection('notifications')}
+          onClick={() => navigateSection('notifications')}
         >
           Notifikasi{notifications.length ? ` (${notifications.length})` : ''}
         </button>
+        <button ref={menuToggle} type="button" className="admin-menu-toggle btn btn-ghost"
+          aria-expanded={menuOpen} aria-controls="admin-navigation"
+          onClick={() => setMenuOpen((open) => !open)}>Menu Admin</button>
+        <div id="admin-navigation" className={`admin-navigation ${menuOpen ? 'is-open' : ''}`}>
         <nav className="admin-menu" aria-label="Menu admin">
           {MENU.map(([key, label]) => (
             <button
               key={key}
               type="button"
               className={section === key ? 'admin-menu-active' : ''}
-              onClick={() => { setSection(key); setQuery(''); }}
+              aria-current={section === key ? 'page' : undefined}
+              onClick={() => navigateSection(key)}
             >
               {label}
             </button>
@@ -297,13 +355,15 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
             ➜ Keluar
           </button>
         </div>
+        </div>
       </aside>
 
-      <main className="admin-main">{section==='notifications'&&<h1>Notifikasi</h1>}
+      <main className="admin-main" ref={mainPanel} tabIndex={-1}>{section==='notifications'&&<h1>Notifikasi</h1>}
         {section !== 'overview' && section !== 'profile' && section !== 'settings' && (
           <input
             className="admin-search"
             placeholder="⌕ Cari di daftar ini…"
+            aria-label="Cari di daftar ini"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -380,7 +440,7 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
         {section === 'books' && (
           <>
             <h1>Kelola Buku</h1>
-            {!bookForm && (
+            {(
               <button
                 type="button"
                 className="btn btn-primary admin-add-btn"
@@ -404,13 +464,13 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
                 return (
                   <tr key={b.id}>
                     <td>{catPage*10 + i + 1}</td>
-                    <td>{ov.title || b.title}<small> · {ov.hidden ? 'DRAFT' : 'TERPOSTING'}{ov.price != null ? ` · ${formatRupiah(ov.price)}` : ''}{ov.discount ? ` · -${ov.discount}%` : ''}</small></td>
+                    <td>{ov.title || b.title}<small> · {ov.hidden ? 'DRAFT' : 'TERPOSTING'}{` · ${formatRupiah(ov.price ?? bookPrice(b))}`}{ov.discount ? ` · -${ov.discount}%` : ''}</small></td>
                     <td>{(b.authors||[]).join(', ') || '-'}</td>
                     <td><select aria-label="Pindah Rak" value={ov.shelf || b.category || 'Koleksi Umum'} onChange={(e) => saveOverride(b.id, { shelf: e.target.value })}>{['Pemrograman','Sains','Sejarah','Fiksi','Sastra','Koleksi Umum'].map((r) => <option key={r} value={r}>{r}</option>)}</select></td>
                     <td style={{textAlign:'center',verticalAlign:'middle'}}>{b.coverId ? <img style={{display:'block',margin:'0 auto',borderRadius:'4px'}} loading="lazy" width="36" src={`https://covers.openlibrary.org/b/id/${b.coverId}-S.jpg`} alt="" /> : '-'}</td>
                     <td>
                       <span className="admin-user-actions">
-                        <button type="button" className="btn btn-ghost" title="Atur Harga" aria-label="Atur Harga" onClick={() => setActionModal({ type:'price', book:b, value:String(ov.price ?? 50000) })}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v10M15 9.5c-.6-1-1.7-1.5-3-1.5-1.7 0-3 .9-3 2.2 0 3 6 1.6 6 4.1 0 1.3-1.3 2.2-3 2.2-1.3 0-2.4-.5-3-1.5"/></svg></button>
+                        <button type="button" className="btn btn-ghost" title="Atur Harga" aria-label="Atur Harga" onClick={() => setActionModal({ type:'price', book:b, value:String(ov.price ?? bookPrice(b)) })}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v10M15 9.5c-.6-1-1.7-1.5-3-1.5-1.7 0-3 .9-3 2.2 0 3 6 1.6 6 4.1 0 1.3-1.3 2.2-3 2.2-1.3 0-2.4-.5-3-1.5"/></svg></button>
                         <button type="button" className="btn btn-ghost" title="Pasang Diskon" aria-label="Pasang Diskon" onClick={() => setActionModal({ type:'discount', book:b, value:String(ov.discount || 0) })}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20 12l-8 8-9-9V4h7l10 8z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg></button>
                         <label className="btn btn-ghost" title="Upload File Buku (PDF/lainnya)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 2h8l5 5v15H6z"/><path d="M14 2v5h5"/></svg><input type="file" hidden accept=".pdf,.epub,.mobi,.txt" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadCatalogFile(b, f, 'file'); }} /></label>
                         <label className="btn btn-ghost" title="Upload Sampul"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg><input type="file" hidden accept="image/*" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadCatalogFile(b, f, 'cover'); }} /></label>
@@ -427,7 +487,7 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
               </tbody>
             </table>
             </div>
-            {bookForm && (<div className="modal-backdrop"><form className="admin-form modal-card" onSubmit={submitBook}><h2>Tambah Buku Baru</h2>
+            {bookForm && (<AppDialog label="Tambah Buku Baru" onClose={() => setBookForm(null)}><form className="admin-form modal-card" onSubmit={submitBook}><h2>Tambah Buku Baru</h2>
                 <label>Judul buku
                   <input required value={bookForm.title}
                     onChange={(e) => setBookForm({ ...bookForm, title: e.target.value })} />
@@ -476,7 +536,7 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
                     Batal
                   </button>
                 </div>
-              </form></div>
+              </form></AppDialog>
             )}
             {shownBooks.length > 0 && (<><h2>Upload & Moderasi Buku</h2><div className="admin-user-actions" style={{marginBottom:'0.6rem'}}><button type="button" className="btn btn-ghost" disabled={modPage===0} onClick={()=>setModPage(modPage-1)}>← Sebelumnya</button><span>Halaman {modPage+1} dari {Math.max(1,Math.ceil(shownBooks.length/10))}</span><button type="button" className="btn btn-ghost" disabled={(modPage+1)*10>=shownBooks.length} onClick={()=>setModPage(modPage+1)}>Berikutnya →</button></div>
               <table className="admin-table moderation-table"><thead><tr><th>No</th><th>Judul Buku</th><th>Penulis</th><th>Rak</th><th>Sampul</th><th>Harga</th><th>Status</th><th>Aksi</th></tr></thead><tbody>
@@ -599,7 +659,7 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
                 {proposals.filter((p) => match(`${p.judul} ${p.penulis} ${p.namaPengusul}`)).map((p, i) => (
                   <tr key={`${p.id}-${p.at}`}>
                     <td>{i + 1}</td><td>{p.judul}</td><td>{p.penulis}</td><td>{p.namaPengusul}</td><td>{p.alasan || p.reason || '-'}</td><td>{(p.status || 'menunggu').toUpperCase()}</td>
-                    <td><span className="admin-user-actions"><button type="button" className="btn btn-ghost" title="Proses" aria-label="Proses" onClick={() => { saveProposals(proposals.map((x) => (x.id === p.id && x.at === p.at ? { ...x, status: 'proses' } : x)), `Memproses usulan ${p.judul}`); updateProposalDb(p,'proses'); onToast('Usulan diproses'); }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/></svg></button>
+                    <td><span className="admin-user-actions"><button type="button" className="btn btn-ghost" onClick={() => setDetailUsulan(p)}>Detail</button><button type="button" className="btn btn-ghost" title="Proses" aria-label="Proses" onClick={() => { saveProposals(proposals.map((x) => (x.id === p.id && x.at === p.at ? { ...x, status: 'proses' } : x)), `Memproses usulan ${p.judul}`); updateProposalDb(p,'proses'); onToast('Usulan diproses'); }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/></svg></button>
                       {(['menunggu','proses'].includes(p.status) || !p.status) && (<>
                         <button type="button" className="btn btn-primary" title="Setujui" aria-label="Setujui" onClick={() => { saveProposals(proposals.map((x) => (x.id === p.id && x.at === p.at ? { ...x, status: 'disetujui' } : x)), `Menyetujui usulan ${p.judul}`); updateProposalDb(p,'disetujui'); onToast('Usulan disetujui'); }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 12l5 5L20 6"/></svg></button>
                         <button type="button" className="btn btn-ghost" title="Tolak" aria-label="Tolak" onClick={() => { saveProposals(proposals.map((x) => (x.id === p.id && x.at === p.at ? { ...x, status: 'ditolak' } : x)), `Menolak usulan ${p.judul}`); updateProposalDb(p,'ditolak'); onToast('Usulan ditolak'); }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
@@ -618,6 +678,19 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
         {section === 'users' && (
           <>
             <h1>Pengguna</h1>
+            <p role="status" className="admin-muted">
+              {usersStatus === 'loading' && 'Memuat daftar pengguna…'}
+              {usersStatus === 'unavailable' && 'Koneksi data pengguna belum tersedia.'}
+              {usersStatus === 'error' && 'Daftar pengguna gagal dimuat. Silakan coba lagi.'}
+              {usersStatus === 'ready' && `${shownUsers.length} dari ${users.length} profil ditampilkan.`}
+            </p>
+            {usersStatus === 'error' && (
+              <button type="button" className="btn btn-ghost" onClick={() => setUsersRefresh((n) => n + 1)}>Coba lagi</button>
+            )}
+            {usersStatus === 'ready' && shownUsers.length === 0 && (
+              <p>{query ? 'Tidak ada profil yang cocok dengan pencarian.' : 'Belum ada profil yang tersedia.'}</p>
+            )}
+            {usersStatus === 'ready' && shownUsers.length > 0 && <>
             <button type="button" className="btn btn-ghost admin-add-btn"
               onClick={() => exportCsv('pengguna.csv', [
                 ['Nama', 'Email', 'Peran'],
@@ -635,13 +708,14 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
                   <td>{u.name}</td>
                   <td>{u.email}</td>
                   <td>{u.role.toUpperCase()}</td>
-                  <td>{u.blocked ? 'DIBLOKIR' : 'AKTIF'}</td>
-                  <td><span className="admin-muted">Kelola melalui Supabase Auth / prosedur admin tepercaya</span></td>
+                  <td>{u.status==='blocked'||u.blocked ? 'DIBLOKIR' : 'AKTIF'}</td>
+                  <td style={{whiteSpace:'nowrap'}}>{u.role!=='admin' && <><button type="button" className="btn btn-ghost" title="Blokir" aria-label="Blokir" onClick={async()=>{onToast&&onToast('Memproses...');try{const {data,error}=await supabase.from('profiles').update({status:'blocked'}).eq('id',u.id).select().abortSignal(AbortSignal.timeout(5000)); if(error)onToast(error.message); else if(!data||!data.length)onToast('Tidak ada baris berubah di database'); else window.location.reload();}catch(e){onToast(e.message)}}}>⊘</button><button type="button" className="btn btn-ghost" title="Aktifkan" aria-label="Aktifkan" onClick={async()=>{onToast&&onToast('Memproses...');try{const {data,error}=await supabase.from('profiles').update({status:'active'}).eq('id',u.id).select().abortSignal(AbortSignal.timeout(5000)); if(error)onToast(error.message); else if(!data||!data.length)onToast('Tidak ada baris berubah di database'); else window.location.reload();}catch(e){onToast(e.message)}}}>✓</button><button type="button" className="btn btn-ghost" title="Hapus" aria-label="Hapus" onClick={async()=>{onToast&&onToast('Memproses...');try{if(!window.confirm('Hapus pengguna ini?'))return; const {data,error}=await supabase.from('profiles').delete().eq('id',u.id).select().abortSignal(AbortSignal.timeout(5000)); if(error)onToast(error.message); else if(!data||!data.length)onToast('Tidak ada baris berubah di database'); else window.location.reload();}catch(e){onToast(e.message)}}}>🗑</button></>}</td>
                 </tr>
               ))}
               </tbody>
             </table>
             </div>
+            </>}
           </>
         )}
 
@@ -720,12 +794,58 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
         {section === 'settings' && (
           <div className="settings-layout">
             <h1>Pengaturan Perpustakaan</h1>
-              <div className="settings-cards"><div className="admin-card"><h3>Kupon Promo</h3>
-              <p className="admin-sub">{getCoupons().map((c)=>`${c.code} (${c.percent}%)`).join(', ')||'Belum ada kupon.'}</p>
-              <button type="button" className="btn btn-ghost" onClick={() => { const code=window.prompt('Kode kupon:'); if(!code) return; const percent=Number(window.prompt('Diskon persen 1-90:','10'))||0; if(percent<1||percent>90){onToast('Diskon 1-90%');return;} saveCoupons([...getCoupons(),{code:code.trim().toUpperCase(),percent}]); onToast('Kupon dibuat'); }}>Buat Kupon</button>
-              </div><div className="admin-card"><h3>Impor Katalog CSV</h3><p className="admin-sub">Judul,Penulis,Kategori,Harga per baris</p>
-              <input type="file" accept=".csv" onChange={(e)=>{const f=e.target.files?.[0]; if(!f) return; f.text().then((t)=>{const rows=t.split('\n').map((r)=>r.trim()).filter(Boolean); const imp=rows.map((r,i)=>{const [title,author,category,price]=r.split(',').map((x)=>(x||'').trim()); return {id:`csv-${Date.now()}-${i}`,title,author,category:category||'Koleksi Umum',shelf:category||'Koleksi Umum',free:!(Number(price)>0),price:Number(price)||0,status:'posted',owner:'admin'};}).filter((b)=>b.title); saveBooks([...imp,...books],'Impor CSV'); onToast(`${imp.length} buku terimpor`);});}} />
-              </div></div>
+            <h2>Backup & Pulihkan Data</h2>
+            <div className="admin-user-actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  const data = {};
+                  Object.keys(localStorage)
+                    .filter((k) => k.startsWith('perpuskita-'))
+                    .forEach((k) => { data[k] = localStorage.getItem(k); });
+                  const url = URL.createObjectURL(
+                    new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }),
+                  );
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `backup-perpuskita-${new Date().toISOString().slice(0, 10)}.json`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                  logActivity(user.name, 'Mengunduh backup data');
+                  onToast('Backup data diunduh ↓');
+                }}
+              >
+                ↓ Unduh Backup
+              </button>
+              <label className="btn btn-ghost">
+                ↑ Pulihkan dari Backup
+                <input
+                  type="file"
+                  accept="application/json"
+                  className="visually-hidden-file"
+                  aria-label="Pulihkan dari Backup"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      try {
+                        const data = JSON.parse(reader.result);
+                        Object.entries(data).forEach(([k, v]) => {
+                          if (k.startsWith('perpuskita-')) localStorage.setItem(k, v);
+                        });
+                        onToast('Data dipulihkan. Memuat ulang…');
+                        setTimeout(() => window.location.reload(), 800);
+                      } catch {
+                        onToast('File backup tidak valid ✕');
+                      }
+                    };
+                    reader.readAsText(file);
+                  }}
+                />
+              </label>
+            </div>
             <form
               className="admin-form"
               onSubmit={(e) => {
@@ -768,57 +888,15 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
               </label>
               <button type="submit" className="btn btn-primary">Simpan Pengaturan</button>
             </form>
-            <h2>Backup & Pulihkan Data</h2>
-            <div className="admin-user-actions">
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => {
-                  const data = {};
-                  Object.keys(localStorage)
-                    .filter((k) => k.startsWith('perpuskita-'))
-                    .forEach((k) => { data[k] = localStorage.getItem(k); });
-                  const url = URL.createObjectURL(
-                    new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }),
-                  );
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = `backup-perpuskita-${new Date().toISOString().slice(0, 10)}.json`;
-                  a.click();
-                  URL.revokeObjectURL(url);
-                  logActivity(user.name, 'Mengunduh backup data');
-                  onToast('Backup data diunduh ↓');
-                }}
-              >
-                ↓ Unduh Backup
-              </button>
-              <label className="btn btn-ghost">
-                ↑ Pulihkan dari Backup
-                <input
-                  type="file"
-                  accept="application/json"
-                  hidden
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (!file) return;
-                    const reader = new FileReader();
-                    reader.onload = () => {
-                      try {
-                        const data = JSON.parse(reader.result);
-                        Object.entries(data).forEach(([k, v]) => {
-                          if (k.startsWith('perpuskita-')) localStorage.setItem(k, v);
-                        });
-                        onToast('Data dipulihkan. Memuat ulang…');
-                        setTimeout(() => window.location.reload(), 800);
-                      } catch {
-                        onToast('File backup tidak valid ✕');
-                      }
-                    };
-                    reader.readAsText(file);
-                  }}
-                />
-              </label>
-            </div>
+              <div className="settings-cards">
+                <div className="admin-card"><h3>Impor Katalog CSV</h3><p className="admin-sub">Judul,Penulis,Kategori,Harga per baris</p>
+              <input type="file" accept=".csv" aria-label="Impor Katalog CSV" onChange={(e)=>{const f=e.target.files?.[0]; if(!f) return; f.text().then((t)=>{const rows=t.split('\n').map((r)=>r.trim()).filter(Boolean); const imp=rows.map((r,i)=>{const [title,author,category,price]=r.split(',').map((x)=>(x||'').trim()); return {id:`csv-${Date.now()}-${i}`,title,author,category:category||'Koleksi Umum',shelf:category||'Koleksi Umum',free:!(Number(price)>0),price:Number(price)||0,status:'posted',owner:'admin'};}).filter((b)=>b.title); saveBooks([...imp,...books],'Impor CSV'); onToast(`${imp.length} buku terimpor`);});}} />
+              </div>
+                <div className="admin-card"><h3>Kupon Promo</h3>
+              <p className="admin-sub">{getCoupons().map((c)=>`${c.code} (${c.percent}%)`).join(', ')||'Belum ada kupon.'}</p>
+              <button type="button" className="btn btn-ghost" onClick={() => { const code=window.prompt('Kode kupon:'); if(!code) return; const percent=Number(window.prompt('Diskon persen 1-90:','10'))||0; if(percent<1||percent>90){onToast('Diskon 1-90%');return;} saveCoupons([...getCoupons(),{code:code.trim().toUpperCase(),percent}]); onToast('Kupon dibuat'); }}>Buat Kupon</button>
+              </div>
+              </div>
           </div>
         )}
 
@@ -889,8 +967,12 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
             </section>
           </>
         )}
-        {detailUsulan && (<div className="modal-backdrop" role="dialog" aria-modal="true"><div className="modal-card"><h2>Detail Usulan</h2><p><b>{detailUsulan.judul}</b></p><p>Penulis: {detailUsulan.penulis}</p><p>Pengusul: {detailUsulan.namaPengusul}</p><p>Alasan: {detailUsulan.alasan || detailUsulan.reason || '-'}</p><p>Status: {(detailUsulan.status||'menunggu').toUpperCase()}</p><button type="button" className="btn btn-primary" onClick={()=>setDetailUsulan(null)}>Tutup</button></div></div>)}
-        {actionModal && (<div className="modal-backdrop" role="dialog" aria-modal="true"><div className="modal-card"><h2>{actionModal.type==='price'||actionModal.type==='modprice'?'Atur Harga':actionModal.type==='discount'?'Pasang Diskon':actionModal.type==='title'?'Edit Judul':'Hapus Buku'}</h2><p>{actionModal.book.title}</p>{actionModal.type!=='delete' ? <input autoFocus value={actionModal.value} onChange={(e)=>setActionModal({...actionModal,value:e.target.value})} /> : <p>Buku ini dihapus dari daftar admin dan Produk. Draft berbeda: draft hanya disembunyikan sementara.</p>}<div className="admin-user-actions"><button type="button" className="btn btn-ghost" onClick={()=>setActionModal(null)}>Batal</button><button type="button" className="btn btn-primary" onClick={()=>{const v=actionModal.value; if(actionModal.type==='modprice'){const final=Math.max(0,Number(v)||0); saveBooks(books.map((x)=>x.id===actionModal.book.id?{...x,price:final,free:final===0}:x),`Mengatur harga ${actionModal.book.title}`); onToast(`Harga diatur ${formatRupiah(final)}, pengguna menerima notifikasi`); logActivity(user.name,`Harga ${actionModal.book.title} diubah jadi ${formatRupiah(final)}`);} if(actionModal.type==='price') saveOverride(actionModal.book.id,{price:Math.max(0,Number(v)||0)}); if(actionModal.type==='discount') saveOverride(actionModal.book.id,{discount:Math.min(90,Math.max(0,Number(v)||0))}); if(actionModal.type==='title'&&v.trim()) saveOverride(actionModal.book.id,{title:v.trim()}); if(actionModal.type==='delete') saveOverride(actionModal.book.id,{deleted:true,hidden:true}); setActionModal(null);}}>{actionModal.type==='delete'?'Hapus':'Simpan'}</button></div></div></div>)}
+        {detailUsulan && (<AppDialog label="Detail Usulan" onClose={() => setDetailUsulan(null)}><div className="modal-card"><h2>Detail Usulan</h2><p><b>{detailUsulan.judul}</b></p><p>Penulis: {detailUsulan.penulis}</p><p>Pengusul: {detailUsulan.namaPengusul}</p><p>Alasan: {detailUsulan.alasan || detailUsulan.reason || '-'}</p><p>Status: {(detailUsulan.status||'menunggu').toUpperCase()}</p><button type="button" className="btn btn-primary" onClick={()=>setDetailUsulan(null)}>Tutup</button></div></AppDialog>)}
+        {actionModal && (<AppDialog label={actionModal.type === 'price' || actionModal.type === 'modprice' ? 'Atur Harga' : actionModal.type === 'discount' ? 'Pasang Diskon' : actionModal.type === 'title' ? 'Edit Judul' : 'Hapus Buku'} onClose={() => setActionModal(null)}><div className="modal-card"><h2>{actionModal.type==='price'||actionModal.type==='modprice'?'Atur Harga':actionModal.type==='discount'?'Pasang Diskon':actionModal.type==='title'?'Edit Judul':'Hapus Buku'}</h2><p>{actionModal.book.title}</p>{actionModal.type!=='delete' ? <label>{actionModal.type === 'discount' ? 'Diskon (%)' : actionIsNumber ? 'Harga (Rp)' : 'Judul buku'}
+                <input type={actionIsNumber ? 'number' : 'text'} min={actionIsNumber ? 0 : undefined}
+                  max={actionModal.type === 'discount' ? 90 : undefined} value={actionModal.value}
+                  onChange={(e) => setActionModal({ ...actionModal, value: e.target.value })} />
+              </label> : <p>Buku ini dihapus dari daftar admin dan Produk. Draft berbeda: draft hanya disembunyikan sementara.</p>}<div className="admin-user-actions"><button type="button" className="btn btn-ghost" onClick={()=>setActionModal(null)}>Batal</button><button type="button" className="btn btn-primary" disabled={!actionValueValid} onClick={()=>{const v=actionModal.value; if(actionModal.type==='modprice'){const final=Math.max(0,Number(v)||0); saveBooks(books.map((x)=>x.id===actionModal.book.id?{...x,price:final,free:final===0}:x),`Mengatur harga ${actionModal.book.title}`); onToast(`Harga diatur ${formatRupiah(final)}, pengguna menerima notifikasi`); logActivity(user.name,`Harga ${actionModal.book.title} diubah jadi ${formatRupiah(final)}`);} if(actionModal.type==='price') saveOverride(actionModal.book.id,{price:Math.max(0,Number(v)||0)}); if(actionModal.type==='discount') saveOverride(actionModal.book.id,{discount:Math.min(90,Math.max(0,Number(v)||0))}); if(actionModal.type==='title'&&v.trim()) saveOverride(actionModal.book.id,{title:v.trim()}); if(actionModal.type==='delete') saveOverride(actionModal.book.id,{deleted:true,hidden:true}); setActionModal(null);}}>{actionModal.type==='delete'?'Hapus':'Simpan'}</button></div></div></AppDialog>)}
       </main>
     </div>
   );

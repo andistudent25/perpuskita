@@ -1,40 +1,42 @@
 # PerpusKita
 
-PerpusKita adalah aplikasi perpustakaan kampus berbasis web untuk menjelajahi katalog, membaca pratinjau buku, dan mengajukan peminjaman atau usulan buku. Proyek ini dikembangkan dalam konteks mata kuliah Pemrograman Frontend di Institut Teknologi Tangerang Selatan.
+PerpusKita adalah aplikasi perpustakaan kampus berbasis web untuk menjelajahi katalog, membaca pratinjau buku, mengajukan peminjaman dan usulan buku, serta menjelajahi perpustakaan virtual 3D. Proyek ini dikembangkan untuk mata kuliah **Pemrograman Front-End** di **Institut Teknologi Tangerang Selatan**.
 
 ## Demo
 
-Live demo akan ditambahkan setelah URL deployment Vercel tersedia.
+[PerpusKita di Vercel](https://perpuskita.vercel.app/)
 
-<!-- Ganti kalimat di atas dengan tautan Vercel yang telah diverifikasi oleh pemilik. -->
+## Anggota Kelompok
 
-## Tangkapan layar
+| Nama | NIM | Tugas |
+| --- | --- | --- |
+| Andi Taufiq Zuhair Pangeran | 1003250072 | Katalog, pencarian, integrasi API |
+| Agung Bagaskara | 1002250058 | Perpustakaan 3D dan peta rak |
+| Yusuf Maulana | 1003250028 | Statistik, produk, dan admin |
+
+## Tangkapan Layar
 
 | Halaman | Mobile · 390 × 844 | Desktop · 1366 × 768 |
 | --- | --- | --- |
-| Beranda | ![Beranda mobile](docs/screenshots/home-mobile-390x844.png) | ![Beranda desktop](docs/screenshots/home-desktop-1366x768.png) |
-| Katalog | ![Katalog mobile](docs/screenshots/catalog-mobile-390x844.png) | ![Katalog desktop](docs/screenshots/catalog-desktop-1366x768.png) |
-| Detail buku | ![Detail mobile](docs/screenshots/book-detail-mobile-390x844.png) | ![Detail desktop](docs/screenshots/book-detail-desktop-1366x768.png) |
-| Pembaca buku | ![Pembaca mobile](docs/screenshots/book-reader-mobile-390x844.png) | ![Pembaca desktop](docs/screenshots/book-reader-desktop-1366x768.png) |
-| Perpustakaan 3D | ![Perpustakaan 3D mobile](docs/screenshots/library-3d-mobile-390x844.png) | ![Perpustakaan 3D desktop](docs/screenshots/library-3d-desktop-1366x768.png) |
+| Beranda | <img src="docs/screenshots/home-mobile-390x844.png" alt="Beranda mobile" width="160"> | <img src="docs/screenshots/home-desktop-1366x768.png" alt="Beranda desktop" width="360"> |
+| Katalog | <img src="docs/screenshots/catalog-mobile-390x844.png" alt="Katalog mobile" width="160"> | <img src="docs/screenshots/catalog-desktop-1366x768.png" alt="Katalog desktop" width="360"> |
+| Perpustakaan 3D | <img src="docs/screenshots/library-3d-mobile-390x844.png" alt="Perpustakaan 3D mobile" width="160"> | <img src="docs/screenshots/library-3d-desktop-1366x768.png" alt="Perpustakaan 3D desktop" width="360"> |
+| Dashboard User | <img src="docs/screenshots/user-dashboard-390x844-mock.png" alt="Dashboard User mobile" width="160"> | <img src="docs/screenshots/user-dashboard-1366x768-mock.png" alt="Dashboard User desktop" width="360"> |
+| Dashboard Admin | <img src="docs/screenshots/admin-dashboard-390x844-mock.png" alt="Dashboard Admin mobile" width="160"> | <img src="docs/screenshots/admin-dashboard-1366x768-mock.png" alt="Dashboard Admin desktop" width="360"> |
 
-Gambar diambil dari preview aplikasi lokal tanpa akun masuk. Rincian pengambilan tersedia di [manifest screenshot](docs/screenshots/SCREENSHOT-MANIFEST.md).
+Halaman publik menggunakan tangkapan aplikasi lokal. Dashboard User dan Admin menggunakan data contoh dari fixture lokal. Lihat [daftar screenshot](docs/screenshots/SCREENSHOT-MANIFEST.md) dan [ringkasan hasil UI/UX](docs/UI-UX-RESULTS.md).
 
 ## Fitur
 
-- Katalog Open Library dengan pencarian judul atau penulis, kategori, dan filter harga.
-- Detail buku, lokasi rak, rating, serta pembaca dengan halaman yang dapat dibalik.
+- Katalog Open Library dengan pencarian judul dan penulis serta filter kategori.
+- Detail buku, lokasi rak, rating, dan pembaca dengan navigasi halaman.
 - Perpustakaan 3D dengan navigasi kamera, pencarian rak, dan kontrol sentuh.
-- Statistik katalog serta halaman Tentang.
-- Antarmuka masuk dan daftar, dashboard pengguna dan admin, formulir usulan serta alur pengajuan pinjaman.
-
-## Batasan
-
-Checkout pembelian belum diaktifkan karena total transaksi perlu dihitung dan divalidasi di server. Sebagian data antarmuka, termasuk ulasan, diskusi, dan preferensi, masih menggunakan penyimpanan lokal browser. Ketersediaan fitur yang bergantung pada Supabase mengikuti konfigurasi proyek backend. Persistensi dan kebijakan backend produksi belum diverifikasi dalam dokumentasi ini.
+- Statistik katalog dan halaman Tentang.
+- Login dan pendaftaran, dashboard User dan Admin, serta formulir usulan dan pengajuan pinjaman.
 
 ## Teknologi
 
-React 18, Vite 6, CSS, Three.js, Open Library API, dan Supabase JavaScript SDK. Three.js dimuat melalui halaman perpustakaan 3D.
+React 18, Vite 6, CSS, Three.js, Open Library API, dan Supabase JavaScript SDK.
 
 ## Menjalankan secara lokal
 
@@ -45,7 +47,7 @@ npm ci
 npm run dev
 ```
 
-Buka alamat lokal yang ditampilkan Vite. Untuk memakai integrasi Supabase, salin `.env.example` menjadi `.env` lalu isi konfigurasi publik proyek Supabase Anda. Jangan gunakan kredensial privat di frontend. Tanpa konfigurasi tersebut, fitur yang memerlukan backend tidak tersedia.
+Buka alamat lokal yang ditampilkan Vite. Untuk mengaktifkan integrasi Supabase, salin `.env.example` menjadi `.env` dan isi konfigurasi publik proyek Supabase. Jangan memasukkan kredensial privat ke frontend atau repository.
 
 ## Pengujian dan build
 
@@ -55,12 +57,16 @@ npm run build
 npm run preview
 ```
 
-Preview menyajikan hasil build lokal. Pengujian unit menggunakan data uji dan mock. Pengujian yang menulis ke backend memerlukan lingkungan staging terisolasi.
+Fixture dashboard lokal dapat dijalankan dengan `npm run dev -- --config tests/vite.ui-fixtures.config.js`, lalu buka `/tests/dashboard-fixture.html?role=admin` atau `?role=user`. Fixture menggunakan data contoh tanpa koneksi backend.
+
+## Batasan
+
+Checkout pembelian belum diaktifkan. Sebagian data antarmuka, termasuk ulasan, diskusi, dan preferensi, masih menggunakan penyimpanan lokal browser. Fitur yang bergantung pada Supabase mengikuti konfigurasi backend proyek.
 
 ## Struktur utama
 
 - `src/` — halaman, komponen, konteks, layanan API, dan utilitas.
 - `public/` — aset statis aplikasi.
 - `tests/` — pengujian unit dan fixture antarmuka.
-- `supabase/` — berkas skema dan konfigurasi SQL proyek.
-- `docs/screenshots/` — tangkapan layar untuk dokumentasi publik.
+- `supabase/` — berkas SQL proyek.
+- `docs/screenshots/` — tangkapan layar dokumentasi.

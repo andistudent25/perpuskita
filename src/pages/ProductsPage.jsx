@@ -235,7 +235,7 @@ export default function ProductsPage({ onOpenBook, onToast, onNavigate }) {
                                 id: book.id, title: book.title, authors: book.authors,
                                 coverId: book.coverId, cover: book.cover || null,
                                 coverData: book.coverData || '', year: book.year,
-                                free, price: free ? 0 : bookPrice(book),
+                                free, price: free ? 0 : hargaAkhir,
                               },
                               ...favs,
                             ]);

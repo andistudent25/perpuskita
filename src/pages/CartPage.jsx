@@ -4,7 +4,7 @@
 // sini; checkout disimulasikan (POST) dan keranjang dikosongkan.
 // ============================================================
 import { useState } from 'react';
-import { createPortal } from 'react-dom';
+import AppDialog from '../components/AppDialog.jsx';
 import { coverUrl, postForm } from '../services/api.js';
 import { formatRupiah, useBorrow } from '../context/BorrowContext.jsx';
 import { EmptyState } from '../components/StatusViews.jsx';
@@ -136,8 +136,7 @@ export default function CartPage({ onNavigate, onToast }) {
             >
               Bayar Sekarang
             </button>
-            {showQris && createPortal(
-              <div className="qris-modal" role="dialog" aria-label="Pembayaran QRIS">
+            {showQris && <AppDialog label="Pembayaran QRIS" onClose={() => setShowQris(false)}>
                 <div className="qris-modal-card">
                   
                   <p className="cart-total">{formatRupiah(total)}</p>
@@ -151,7 +150,7 @@ export default function CartPage({ onNavigate, onToast }) {
                   </button>
                   <button type="button" className="btn btn-ghost" disabled={paying} onClick={() => setShowQris(false)}>Batal</button>
                 </div>
-              </div>, document.body)}
+              </AppDialog>}
           </section>
         </div>
       )}

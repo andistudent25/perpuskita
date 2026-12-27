@@ -115,6 +115,9 @@ export default function StatsPage() {
       )}
       {status === 'success' && stats && (
         <>
+          {stats.total === 0 && <p role="status">Belum ada buku untuk ditampilkan.{' '}
+            <button type="button" className="link-btn" onClick={() => setAttempt(n => n + 1)}>Coba lagi</button>
+          </p>}
           {unavailable.length > 0 && <p role="status">
             Sebagian kategori belum tersedia. {unavailable.map(c => c.label).join(', ')}.{' '}
             <button type="button" className="link-btn" onClick={() => setAttempt(n => n + 1)}>Coba lagi</button>

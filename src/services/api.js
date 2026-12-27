@@ -6,17 +6,21 @@
 
 // Base URL dibaca dari environment variable (file .env).
 // Kalau tidak ada, pakai alamat bawaan Open Library.
+import { withRequestTimeout } from '../utils/requestTimeout.js';
+
 const BASE_URL =
   import.meta.env.VITE_OPENLIBRARY_BASE_URL || 'https://openlibrary.org';
 
 // Fungsi bantu: fetch JSON + lempar error kalau status bukan 2xx,
 // supaya halaman bisa menampilkan ErrorState dengan tombol retry.
 async function fetchJson(url, options) {
-  const res = await fetch(url, options);
-  if (!res.ok) {
-    throw Object.assign(new Error(`Server menjawab ${res.status} ${res.statusText}`), { status: res.status });
-  }
-  return res.json();
+  return withRequestTimeout(async (signal) => {
+    const res = await fetch(url, { ...options, signal });
+    if (!res.ok) {
+      throw Object.assign(new Error(`Server menjawab ${res.status} ${res.statusText}`), { status: res.status });
+    }
+    return res.json();
+  }, { signal: options?.signal });
 }
 
 // Normalisasi satu dokumen buku dari Open Library menjadi bentuk
