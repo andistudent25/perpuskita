@@ -6,6 +6,8 @@ PerpusKita adalah aplikasi perpustakaan kampus berbasis web untuk menjelajahi ka
 
 [PerpusKita di Vercel](https://perpuskita.vercel.app/)
 
+![Tur Perpustakaan 3D PerpusKita](docs/screenshots/perpuskita-3d-hd.gif)
+
 ## Anggota Kelompok
 
 | Nama | NIM | Tugas |
