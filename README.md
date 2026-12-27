@@ -18,12 +18,13 @@ PerpusKita adalah aplikasi perpustakaan kampus berbasis web untuk menjelajahi ka
 
 | Halaman | Mobile · 390 × 844 | Desktop · 1366 × 768 |
 | --- | --- | --- |
-| Beranda | ![Beranda mobile](docs/screenshots/home-mobile-390x844.png) | ![Beranda desktop](docs/screenshots/home-desktop-1366x768.png) |
-| Katalog | ![Katalog mobile](docs/screenshots/catalog-mobile-390x844.png) | ![Katalog desktop](docs/screenshots/catalog-desktop-1366x768.png) |
-| Perpustakaan 3D | ![Perpustakaan 3D mobile](docs/screenshots/library-3d-mobile-390x844.png) | ![Perpustakaan 3D desktop](docs/screenshots/library-3d-desktop-1366x768.png) |
-| Dashboard Admin | ![Admin mobile](docs/screenshots/admin-dashboard-390x844-mock.png) | ![Admin desktop](docs/screenshots/admin-dashboard-1366x768-mock.png) |
+| Beranda | <img src="docs/screenshots/home-mobile-390x844.png" alt="Beranda mobile" width="160"> | <img src="docs/screenshots/home-desktop-1366x768.png" alt="Beranda desktop" width="360"> |
+| Katalog | <img src="docs/screenshots/catalog-mobile-390x844.png" alt="Katalog mobile" width="160"> | <img src="docs/screenshots/catalog-desktop-1366x768.png" alt="Katalog desktop" width="360"> |
+| Perpustakaan 3D | <img src="docs/screenshots/library-3d-mobile-390x844.png" alt="Perpustakaan 3D mobile" width="160"> | <img src="docs/screenshots/library-3d-desktop-1366x768.png" alt="Perpustakaan 3D desktop" width="360"> |
+| Dashboard User | <img src="docs/screenshots/user-dashboard-390x844-mock.png" alt="Dashboard User mobile" width="160"> | <img src="docs/screenshots/user-dashboard-1366x768-mock.png" alt="Dashboard User desktop" width="360"> |
+| Dashboard Admin | <img src="docs/screenshots/admin-dashboard-390x844-mock.png" alt="Dashboard Admin mobile" width="160"> | <img src="docs/screenshots/admin-dashboard-1366x768-mock.png" alt="Dashboard Admin desktop" width="360"> |
 
-Tangkapan halaman publik berasal dari aplikasi lokal. Dashboard Admin menggunakan data contoh pada fixture lokal.
+Halaman publik menggunakan tangkapan aplikasi lokal. Dashboard User dan Admin menggunakan data contoh dari fixture lokal. Lihat [daftar screenshot](docs/screenshots/SCREENSHOT-MANIFEST.md) dan [ringkasan hasil UI/UX](docs/UI-UX-RESULTS.md).
 
 ## Fitur
 
