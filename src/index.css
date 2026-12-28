@@ -2960,3 +2960,11 @@ table.category-table tbody { display: table-row-group !important; }
   .room3d-wrap .reader-panel .book3d-scene { padding-top: 0.2rem !important; }
   .room3d-wrap .reader-panel h2 { font-size: 1.15rem; }
 }
+
+/* Panel baca: lepas dari transform ancestor, di atas header */
+body:has(.reader-panel) .page-enter { animation: none !important; transform: none !important; }
+body .room3d-wrap .reader-panel {
+  top: calc(84px + 0.6rem) !important;
+  max-height: calc(100dvh - 84px - 1.2rem) !important;
+  z-index: 9999 !important;
+}
