@@ -2765,3 +2765,68 @@ body:has(.room3d-wrap.pseudo-fullscreen) .footer { display: none !important; }
   background: rgba(20, 15, 8, 0.78); color: #ffd24a; font-weight: 700;
   border: 1px solid rgba(255, 210, 74, 0.65); pointer-events: none;
 }
+
+/* ============================================================
+   Pemulihan responsive 2026-12-27 (permintaan pemilik):
+   kembalikan layout HP/tablet/laptop seperti sebelum audit,
+   perbaikan tombol/database tidak dibatalkan.
+   Akar fullscreen HP setengah terpotong: animasi .page-enter
+   (transform tertahan) membuat ancestor jadi containing block
+   position:fixed, jadi wadah pseudo mengikuti <main>, bukan
+   viewport. Saat pseudo aktif animasi dimatikan.
+   ============================================================ */
+body:has(.room3d-wrap.pseudo-fullscreen) .page-enter {
+  animation: none !important;
+  transform: none !important;
+}
+.room3d-wrap.walk-wrap.pseudo-fullscreen {
+  position: fixed !important;
+  inset: 0 !important;
+  left: 0 !important; top: 0 !important;
+  width: 100% !important;
+  height: 100dvh !important;
+  max-width: 100% !important;
+  max-height: 100dvh !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  overflow: hidden !important;
+}
+.room3d-wrap.walk-wrap.pseudo-fullscreen .room3d-canvas,
+.room3d-wrap.walk-wrap.pseudo-fullscreen .room3d-canvas canvas {
+  position: absolute !important; inset: 0 !important;
+  width: 100% !important; height: 100% !important;
+}
+@media (max-width: 640px) {
+  .room3d-wrap.walk-wrap.pseudo-fullscreen .walk-hud {
+    max-height: 38dvh; overflow-y: auto;
+  }
+  .room3d-wrap.walk-wrap.pseudo-fullscreen .walk-touch {
+    grid-template-columns: repeat(3, 44px);
+  }
+  .room3d-wrap.walk-wrap.pseudo-fullscreen .walk-touch button { height: 44px; }
+}
+/* Grid Produk/Favorit kembali seperti sebelum audit. */
+.product-grid { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+@media (max-width: 640px) {
+  .product-grid { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+  .product-actions .btn { flex: initial; white-space: initial; }
+  .detail-layout { gap: 1.75rem; }
+}
+@media (max-width: 400px) {
+  .product-grid { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+  .product-cover { aspect-ratio: 3 / 4; }
+}
+.favorites-grid { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); justify-content: initial; }
+.favorites-grid .product-cover { max-height: none; }
+/* Detail buku: kolom asli, tanpa aturan :has audit. */
+.detail-layout:has(.book3d-open) .detail-cover-wrap { max-width: 300px; margin-inline: auto; }
+@media (min-width: 640px) {
+  .detail-layout:has(.book3d-open) { grid-template-columns: 300px 1fr; }
+}
+/* Nav laptop kecil kembali ukuran asli. */
+@media (min-width: 1024px) and (max-width: 1320px) {
+  .nav { gap: 0.35rem; }
+  .nav-link { padding: 0.55rem 0.8rem; font-size: 0.94rem; }
+}
+.room3d-wrap .walk-zone { top: auto !important; }
