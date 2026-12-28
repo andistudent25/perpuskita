@@ -2830,3 +2830,36 @@ body:has(.room3d-wrap.pseudo-fullscreen) .page-enter {
   .nav-link { padding: 0.55rem 0.8rem; font-size: 0.94rem; }
 }
 .room3d-wrap .walk-zone { top: auto !important; }
+
+/* Perbaikan UI dashboard admin 2026-12-27: hanya bagian bermasalah. */
+.admin-loans-table th:nth-child(2), .admin-loans-table td:nth-child(2) { width: 27% !important; }
+.admin-loans-table th:nth-child(3), .admin-loans-table td:nth-child(3) { width: 15% !important; }
+.admin-loans-table th:last-child, .admin-loans-table td:last-child { width: 292px !important; }
+.admin-loans-table .admin-user-actions { flex-wrap: nowrap !important; justify-content: center; }
+.admin-loans-table .admin-user-actions .btn {
+  min-width: 132px; min-height: 40px; height: 40px;
+  padding: 0.45rem 0.8rem; white-space: nowrap;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.category-table { width: 100% !important; table-layout: fixed !important; }
+.category-table th:nth-child(2), .category-table td:nth-child(2) { width: auto !important; }
+.category-table th:nth-child(3), .category-table td:nth-child(3) { width: 180px !important; }
+.category-table th:last-child, .category-table td:last-child {
+  width: 160px !important; text-align: right !important;
+}
+.category-table td:last-child .admin-user-actions { justify-content: flex-end; }
+.category-table td:last-child .admin-sub { display: block; text-align: right; }
+.admin-profile-chip small {
+  font-size: 0.72rem; line-height: 1.35;
+  overflow: visible; text-overflow: clip;
+  overflow-wrap: anywhere; word-break: break-all; white-space: normal;
+}
+.settings-layout > h2 { margin-bottom: 0.35rem; }
+.settings-layout > h2 + .admin-sub { margin-top: 0; margin-bottom: 0.6rem; }
+.settings-layout > .admin-user-actions { margin-top: 0; margin-bottom: 1.2rem; }
+table.category-table { display: table !important; overflow-x: visible !important; }
+table.category-table thead, table.category-table tbody {
+  display: table-header-group !important; min-width: 0 !important; width: auto !important;
+}
+table.category-table tbody { display: table-row-group !important; }
+.category-table td:last-child .admin-user-actions { justify-content: flex-end !important; }
