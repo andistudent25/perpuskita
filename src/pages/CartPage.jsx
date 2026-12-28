@@ -1,68 +1,74 @@
 // ============================================================
-// pages/CartPage.jsx — keranjang belanja buku.
-// Buku yang dibeli dari meja admin Perpustakaan 3D masuk ke
-// sini; checkout disimulasikan (POST) dan keranjang dikosongkan.
+// pages/CartPage.jsx — isi Pesanan Saya: daftar beli yang belum
+// dibayar. Harga tiap buku adalah harga tersimpan saat dipilih,
+// totalnya jumlah harga itu — sama persis dengan total order.
+// Sudah Scan QRIS membuat order di database (createOrder) yang
+// berstatus menunggu verifikasi admin; daftar beli hanya
+// dikosongkan setelah order benar-benar tersimpan.
+// Kupon lokal dihapus: diskonnya tidak bisa masuk total order
+// database secara jujur, jadi tidak ditampilkan sama sekali.
 // ============================================================
 import { useState } from 'react';
 import AppDialog from '../components/AppDialog.jsx';
-import { coverUrl, postForm } from '../services/api.js';
+import { coverUrl } from '../services/api.js';
+import { createOrder } from '../services/db.js';
 import { formatRupiah, useBorrow } from '../context/BorrowContext.jsx';
 import { EmptyState } from '../components/StatusViews.jsx';
 import { successSound } from '../services/sounds.js';
 import { useAuth } from '../context/AuthContext.jsx';
-import { addOrder, logActivity, getCoupons } from '../services/store.js';
 
-export default function CartPage({ onNavigate, onToast }) {
+export default function CartPage({ onNavigate, onToast, onOrderCreated }) {
   const { cart, removeFromCart, clearCart } = useBorrow();
   const { user } = useAuth();
   const [status, setStatus] = useState('idle'); // idle|sending|success|error
   const [msg, setMsg] = useState('');
-  const [coupon, setCoupon] = useState('');
   const [showQris, setShowQris] = useState(false);
-  const [paying, setPaying] = useState(false);
-  const discount = getCoupons().find((c) => c.code === coupon.trim().toUpperCase())?.percent || 0;
-  const subtotal = cart.reduce((sum, b) => sum + b.price, 0);
-  const total = Math.round(subtotal * (1 - (getCoupons().find((c) => c.code === coupon.trim().toUpperCase())?.percent || 0) / 100));
+  const total = cart.reduce((sum, b) => sum + (Number(b.price) || 0), 0);
 
-  async function checkout() {
-    // Tidak ada transaksi di halaman publik: wajib masuk dulu.
+  // Sudah Scan QRIS -> buat order di database. Sukses: daftar
+  // beli dikosongkan. Gagal: error jujur, daftar beli utuh.
+  async function handleScanned() {
+    if (status === 'sending') return;
     if (!user) {
-      onToast('Masuk atau daftar dulu untuk checkout ');
+      setShowQris(false);
+      onToast('Masuk atau daftar dulu untuk menyelesaikan pesanan');
       onNavigate?.('login');
       return;
     }
+    if (cart.length === 0) {
+      setShowQris(false);
+      return;
+    }
     setStatus('sending');
+    setMsg('');
     try {
-      const res = await postForm({
-        type: 'pembelian-buku',
-        buku: cart.map((b) => ({ id: b.id, judul: b.title, harga: b.price })),
-        total,
-      });
-      addOrder({
-        id: res.id,
-        buyer: user.name,
+      const order = await createOrder({
+        buyerName: user.name,
         email: user.email,
-        books: cart.map((b) => ({ title: b.title, price: b.price })),
-        total,
-        status: 'menunggu',
-        at: new Date().toISOString(),
+        items: cart,
       });
-      logActivity(user.name, `Checkout ${cart.length} buku (${total})`);
+      setShowQris(false);
       setStatus('success');
-      setMsg(`Nomor pesanan: #${res.id}. Pembayaranmu sedang diverifikasi admin.`);
+      setMsg(
+        `Pesanan #${order.id} menunggu verifikasi admin. ` +
+          `Total ${formatRupiah(order.total)}. ` +
+          'E-book tersedia di Buku Saya setelah pembayaran diverifikasi.',
+      );
       clearCart();
+      onOrderCreated?.(order);
       successSound();
-      onToast('Pembelian buku berhasil');
+      onToast(`Pesanan #${order.id} menunggu verifikasi admin`);
     } catch (err) {
+      // Dialog QRIS tetap terbuka supaya bisa dicoba lagi;
+      // daftar beli tidak dikosongkan.
       setStatus('error');
-      setMsg(err.message);
+      setMsg(`${err?.message || 'Pesanan gagal dibuat. Coba lagi sebentar.'} Daftar belimu tidak berubah.`);
     }
   }
 
   if (status === 'success') {
     return (
       <main className="container page-enter">
-        
         <div className="status-box status-success" role="status">
           <div className="pay-loading" aria-label="Menunggu verifikasi admin" />
           <h2>Menunggu Verifikasi Admin</h2>
@@ -77,14 +83,13 @@ export default function CartPage({ onNavigate, onToast }) {
 
   return (
     <main className="container page-enter">
-      
       {cart.length === 0 ? (
         <>
           <EmptyState
-            title="Belum ada buku dipilih"
-            message="Ambil buku di Perpustakaan 3D, bawa ke meja admin, lalu pilih Beli Buku."
+            title="Daftar beli masih kosong"
+            message="Pilih Beli pada buku di Produk, atau ambil buku di Perpustakaan 3D dan bawa ke meja admin."
           />
-          <p className="center" style={{display:'flex',gap:'.6rem',justifyContent:'center',flexWrap:'wrap'}}>
+          <p className="center" style={{ display: 'flex', gap: '.6rem', justifyContent: 'center', flexWrap: 'wrap' }}>
             <button type="button" className="btn btn-primary" onClick={() => onNavigate('room3d')}>
               Ke Perpustakaan 3D
             </button>
@@ -95,7 +100,7 @@ export default function CartPage({ onNavigate, onToast }) {
         </>
       ) : (
         <div className="borrow-layout">
-          <ul className="borrow-list">
+          <ul className="borrow-list" aria-label="Daftar beli">
             {cart.map((book, i) => (
               <li className="borrow-item" key={book.id} style={{ '--i': i }}>
                 {coverUrl(book.coverId, 'S') ? (
@@ -105,52 +110,85 @@ export default function CartPage({ onNavigate, onToast }) {
                 )}
                 <div className="borrow-info">
                   <strong>{book.title}</strong>
-                  <span>{book.authors.join(', ') || 'Penulis tidak diketahui'}</span>
-                  <span className="cart-price">{formatRupiah(book.price)}</span>
+                  <span>{(book.authors || []).join(', ') || 'Penulis tidak diketahui'}</span>
+                  <span className="cart-price">{formatRupiah(Number(book.price) || 0)}</span>
                 </div>
                 <button
                   type="button"
                   className="btn btn-ghost"
+                  disabled={status === 'sending'}
                   onClick={() => removeFromCart(book.id)}
-                  aria-label={`Hapus ${book.title} dari keranjang`}
+                  aria-label={`Hapus ${book.title} dari daftar beli`}
                 >
                   Hapus
                 </button>
               </li>
             ))}
           </ul>
-          <section className="card-form" aria-label="Ringkasan belanja">
+          <section className="card-form" aria-label="Ringkasan pesanan">
             <h2>Ringkasan</h2>
-            <label>Kode kupon
-              <input value={coupon} onChange={(e) => setCoupon(e.target.value)} placeholder="Contoh: HEMAT10" />
-            </label>
-            {discount > 0 ? <p>Diskon kupon {discount}% diterapkan</p> : coupon.trim() ? <p>Kode kupon tidak ditemukan</p> : null}
             <p>Total {cart.length} buku</p>
             <p className="cart-total">{formatRupiah(total)}</p>
-            {status === 'error' && <p className="form-error" role="alert">{msg}</p>}
+            <p className="book-meta">
+              Harga sesuai saat buku dipilih. Setelah Sudah Scan,
+              pesanan berstatus Menunggu Verifikasi Admin.
+            </p>
+            {status === 'error' && !showQris && (
+              <p className="form-error" role="alert">{msg}</p>
+            )}
             <button
               type="button"
               className="btn btn-primary btn-large"
               disabled={status === 'sending'}
-              onClick={() => { setShowQris(true); setPaying(false); }}
+              onClick={() => {
+                if (!user) {
+                  onToast('Masuk atau daftar dulu untuk menyelesaikan pesanan');
+                  onNavigate?.('login');
+                  return;
+                }
+                setStatus('idle');
+                setMsg('');
+                setShowQris(true);
+              }}
             >
               Bayar Sekarang
             </button>
-            {showQris && <AppDialog label="Pembayaran QRIS" onClose={() => setShowQris(false)}>
+            {showQris && (
+              <AppDialog label="Pembayaran QRIS" onClose={() => { if (status !== 'sending') setShowQris(false); }}>
                 <div className="qris-modal-card">
-                  
+                  <h2>Pembayaran QRIS</h2>
                   <p className="cart-total">{formatRupiah(total)}</p>
                   <img src="/qris-perpuskita.png" alt="QRIS PerpusKita" style={{ width: 240, maxWidth: '100%' }} />
-                  
-                  <div className="pay-loading" aria-label="Menunggu pembayaran" />
-                  <p className="book-meta">'Menunggu pembayaran…'</p>
-                  {paying && <div className="pay-loading" aria-label="Memproses pembayaran" />}
-                  <button type="button" className="btn btn-primary" onClick={() => { setShowQris(false); checkout(); }}>
-                    Sudah Scan — Tunggu Persetujuan Admin
+                  <p className="book-meta">
+                    Pindai QRIS di atas sebesar total pesanan, lalu tekan
+                    Sudah Scan. Pesanan dibuat dengan status Menunggu
+                    Verifikasi Admin.
+                  </p>
+                  {status === 'sending' && (
+                    <div className="pay-loading" aria-label="Membuat pesanan" />
+                  )}
+                  {status === 'error' && (
+                    <p className="form-error" role="alert">{msg}</p>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={status === 'sending'}
+                    onClick={handleScanned}
+                  >
+                    {status === 'sending' ? 'Membuat pesanan…' : 'Sudah Scan — Menunggu Verifikasi Admin'}
                   </button>
-                  <button type="button" className="btn btn-ghost" disabled={paying} onClick={() => setShowQris(false)}>Batal</button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    disabled={status === 'sending'}
+                    onClick={() => setShowQris(false)}
+                  >
+                    Batal
+                  </button>
                 </div>
-              </AppDialog>}
+              </AppDialog>
+            )}
           </section>
         </div>
       )}

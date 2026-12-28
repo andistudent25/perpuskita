@@ -1,27 +1,35 @@
 // ============================================================
-// pages/ProposalPage.jsx — form usulan buku baru (POST).
-// Mahasiswa mengusulkan buku yang belum ada di perpustakaan.
-// Pola sama dengan form peminjaman: controlled inputs,
-// validasi, status sending/success/error. (M9 + M11)
+// pages/ProposalPage.jsx — form usulan buku baru.
+// Usulan disimpan ke database lewat services/db.js
+// (createProposal); proposed_by diisi otomatis dari akun yang
+// sedang masuk. Tidak ada salinan localStorage.
 // ============================================================
-import { useRef, useState } from 'react';
-import { postForm } from '../services/api.js';
-import { addProposal, logActivity } from '../services/store.js';
-import { createProposalSubmitter, validateProposal, updateProposalLocally } from '../utils/proposalForm.js';
+import { useEffect, useRef, useState } from 'react';
+import { useAuth } from '../context/AuthContext.jsx';
+import { createProposal } from '../services/db.js';
 
-export default function ProposalPage({ onToast }) {
-  const submitter = useRef(null);
-  if (!submitter.current) submitter.current = createProposalSubmitter(postForm);
-  const [form, setForm] = useState({
-    judul: '',
-    penulis: '',
-    penerbit: '',
-    alasan: '',
-    namaPengusul: '',
-  });
+const EMPTY_FORM = { judul: '', penulis: '', penerbit: '', tahun: '', alasan: '', namaPengusul: '' };
+
+// Pesan error dari db.js sudah Bahasa Indonesia; error lain yang
+// tidak dikenal diganti pesan umum agar tidak tampil mentah.
+function safeMessage(error, fallback) {
+  const msg = String(error?.message || '');
+  return /usulan|masuk|database|koneksi|izin|gagal|wajib/i.test(msg) ? msg : fallback;
+}
+
+export default function ProposalPage({ onToast, onCreated }) {
+  const { user } = useAuth();
+  const [form, setForm] = useState(EMPTY_FORM);
   const [status, setStatus] = useState('idle'); // idle|sending|success|error
   const [msg, setMsg] = useState('');
-  const [localWarning, setLocalWarning] = useState(false);
+  const sendingRef = useRef(false);
+
+  // Nama pengusul terisi otomatis dari akun, tetap bisa diubah.
+  useEffect(() => {
+    if (user?.name) {
+      setForm((prev) => (prev.namaPengusul ? prev : { ...prev, namaPengusul: user.name }));
+    }
+  }, [user?.name]);
 
   function handleChange(e) {
     setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }));
@@ -29,36 +37,49 @@ export default function ProposalPage({ onToast }) {
 
   async function handleSubmit(e) {
     e.preventDefault();
-    const error = validateProposal(form);
-    if (error) {
+    if (sendingRef.current) return;
+    if (!user) {
       setStatus('error');
-      setMsg(error);
+      setMsg('Masuk terlebih dahulu untuk mengirim usulan buku.');
       return;
     }
+    if (!form.judul.trim() || !form.penulis.trim() || !form.namaPengusul.trim()) {
+      setStatus('error');
+      setMsg('Judul, penulis, dan nama pengusul wajib diisi.');
+      return;
+    }
+    const year = form.tahun.trim() ? Number(form.tahun) : null;
+    if (year != null && (!Number.isInteger(year) || year < 1450 || year > new Date().getFullYear() + 1)) {
+      setStatus('error');
+      setMsg('Tahun terbit tidak masuk akal. Periksa kembali.');
+      return;
+    }
+    sendingRef.current = true;
     setStatus('sending');
-    let res;
+    setMsg('');
     try {
-      res = await submitter.current(form);
-    } catch (err) {
+      const row = await createProposal({
+        title: form.judul.trim(),
+        author: form.penulis.trim(),
+        publisher: form.penerbit.trim(),
+        year,
+        reason: form.alasan.trim(),
+        proposer: form.namaPengusul.trim(),
+      });
+      setStatus('success');
+      setMsg(
+        `Usulan "${form.judul.trim()}" terkirim dan menunggu ditinjau admin.` +
+          (row?.id != null ? ` Nomor usulan: #${row.id}.` : ''),
+      );
+      setForm({ ...EMPTY_FORM, namaPengusul: user?.name || '' });
+      onToast?.('Usulan buku terkirim, menunggu ditinjau admin');
+      onCreated?.(row);
+    } catch (error) {
       setStatus('error');
-      setMsg(err.message);
-      return;
+      setMsg(safeMessage(error, 'Usulan gagal terkirim. Coba lagi sebentar.'));
+    } finally {
+      sendingRef.current = false;
     }
-    if (res.ignored) return;
-    const updated = updateProposalLocally([
-      () => addProposal({
-        id: res.id,
-        ...form,
-        status: 'menunggu',
-        at: new Date().toISOString(),
-      }),
-      () => logActivity(form.namaPengusul, `Mengusulkan buku “${form.judul}”`),
-    ]);
-    setLocalWarning(!updated);
-    setStatus('success');
-    setMsg(`Usulan "${form.judul}" terkirim. Nomor usulan: #${res.id}. Terima kasih!`);
-    setForm({ judul: '', penulis: '', penerbit: '', alasan: '', namaPengusul: '' });
-    onToast?.('Usulan buku terkirim');
   }
 
   return (
@@ -68,13 +89,17 @@ export default function ProposalPage({ onToast }) {
         Buku yang kamu cari belum ada di perpustakaan? Usulkan di sini,
         petugas akan meninjau usulanmu untuk pengadaan berikutnya.
       </p>
+      {!user && (
+        <p className="form-error" role="alert">
+          Masuk terlebih dahulu untuk mengirim usulan buku.
+        </p>
+      )}
 
       {status === 'success' ? (
         <div className="status-box status-success" role="status">
           <p className="status-emoji" aria-hidden="true">✓</p>
           <h2>Berhasil</h2>
           <p>{msg}</p>
-          {localWarning && <p>Usulan diterima, tetapi daftar lokal belum diperbarui. Muat ulang daftar untuk memeriksa.</p>}
           <button type="button" className="btn btn-primary" onClick={() => setStatus('idle')}>
             Usulkan Buku Lain
           </button>
@@ -92,6 +117,10 @@ export default function ProposalPage({ onToast }) {
           <label>
             Penerbit
             <input name="penerbit" value={form.penerbit} onChange={handleChange} placeholder="Nama penerbit (opsional)" />
+          </label>
+          <label>
+            Tahun terbit
+            <input name="tahun" type="number" inputMode="numeric" value={form.tahun} onChange={handleChange} placeholder="Contoh: 2024 (opsional)" />
           </label>
           <label>
             Alasan usulan
@@ -113,7 +142,7 @@ export default function ProposalPage({ onToast }) {
           <button
             type="submit"
             className="btn btn-primary btn-large"
-            disabled={status === 'sending'}
+            disabled={status === 'sending' || !user}
           >
             {status === 'sending' ? 'Mengirim…' : 'Kirim Usulan'}
           </button>

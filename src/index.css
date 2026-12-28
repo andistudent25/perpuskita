@@ -263,6 +263,20 @@ body {
   display: grid; place-items: center; font-size: 5rem; background: #efe9dc;
 }
 .detail-body h1 { margin-top: 0; }
+
+/* Reserve space for both pages of the open book. */
+.detail-layout:has(.book3d-open) .detail-cover-wrap {
+  max-width: 520px;
+  margin-inline: auto;
+}
+@media (min-width: 640px) and (max-width: 1099px) {
+  .detail-layout:has(.book3d-open) { grid-template-columns: minmax(0, 1fr); }
+}
+@media (min-width: 1100px) {
+  .detail-layout:has(.book3d-open) {
+    grid-template-columns: 520px minmax(0, 1fr);
+  }
+}
 .detail-desc { color: #374151; }
 
 /* ---------- Daftar pinjam & form ---------- */
@@ -2329,3 +2343,411 @@ html, body, #root { min-width: 0; }
 .app-dialog > .modal-card, .app-dialog > .admin-form { width: 100%; margin: 0; }
 .app-dialog:has(.qris-modal-card) { width: min(340px, calc(100% - 2rem)); }
 .app-dialog .qris-modal-card { max-height: calc(100dvh - 2rem); overflow: auto; }
+
+
+/* ============================================================
+   Audit SHELL+AUTH+CSS 2026-12-27 — tambahan di akhir saja,
+   desain hijau tua + emas yang sudah rapi tidak diubah.
+   ============================================================ */
+/* Footer: nama + jam buka settings dan tautan menu rapi. */
+.footer-inner { display: grid; gap: 0.55rem; justify-items: center; }
+.footer-meta { margin: 0; }
+.footer-links {
+  display: flex; flex-wrap: wrap; gap: 0.25rem 0.5rem; justify-content: center;
+}
+.footer-link {
+  background: none; border: 0; cursor: pointer; font: inherit;
+  color: var(--muted); font-weight: 700; padding: 0.35rem 0.55rem;
+  border-radius: 8px; min-height: 36px;
+}
+.footer-link:hover, .footer-link:focus-visible { color: var(--accent); outline: none; }
+.announcement-banner { overflow-wrap: anywhere; }
+
+/* Reader/detail tidak overlap: kolom boleh menyusut, teks membungkus. */
+.detail-layout > *, .detail-body { min-width: 0; }
+.detail-body { overflow-wrap: anywhere; }
+.detail-cover-wrap { min-width: 0; }
+.reader-panel, .reader-modal {
+  max-height: calc(100dvh - 1.5rem); overflow-y: auto; overscroll-behavior: contain;
+}
+.reader-panel .book3d-wrap, .detail-cover-wrap .book3d-wrap { max-width: 100%; }
+.book3d-controls { flex-wrap: wrap; justify-content: center; }
+
+/* Placeholder sampul kosong: bidang hijau-emas rapi, bukan kotak rusak. */
+.book-cover-empty, .product-cover-empty, .detail-cover-empty,
+.borrow-cover-empty, .rec-cover-empty {
+  display: grid; place-items: center; text-align: center;
+  aspect-ratio: 3 / 4; width: 100%; padding: 0.75rem;
+  color: #d9b45b; overflow-wrap: anywhere;
+  background: linear-gradient(150deg, #17352b, #1d6f5c 70%, #14532d);
+}
+.product-cover-empty { aspect-ratio: auto; height: 100%; min-height: 100%; }
+.detail-cover-empty { border-radius: var(--radius); }
+.book-cover-wrap img, .product-cover img, .detail-cover { max-width: 100%; }
+
+/* Panel 3D + toolbar layar penuh tidak terpotong tepi layar. */
+.room3d-panel {
+  max-width: calc(100% - 1.2rem); max-height: calc(100% - 5.5rem);
+  overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box;
+}
+.walk-hud { max-width: calc(100% - 1.2rem); box-sizing: border-box; }
+.walk-wrap:fullscreen .walk-hud,
+.walk-wrap.pseudo-fullscreen .walk-hud {
+  left: max(0.6rem, env(safe-area-inset-left));
+  right: max(0.6rem, env(safe-area-inset-right));
+  top: max(0.6rem, env(safe-area-inset-top));
+}
+.walk-wrap:fullscreen .room3d-panel,
+.walk-wrap.pseudo-fullscreen .room3d-panel {
+  right: max(0.6rem, env(safe-area-inset-right));
+  bottom: max(0.6rem, env(safe-area-inset-bottom));
+  max-height: calc(100dvh - 6rem);
+}
+.walk-wrap:fullscreen .walk-touch,
+.walk-wrap.pseudo-fullscreen .walk-touch {
+  right: max(0.6rem, env(safe-area-inset-right));
+  bottom: max(0.6rem, env(safe-area-inset-bottom));
+}
+.walk-aim { max-width: calc(100% - 1.2rem); box-sizing: border-box; }
+
+/* Pop-up QRIS tepat tengah layar, tidak meluber di HP. */
+.qris-modal-card {
+  margin-inline: auto; text-align: center; box-sizing: border-box;
+  width: min(340px, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+}
+.qris-modal-card img { max-width: 100%; height: auto; }
+.modal-card { max-width: calc(100vw - 1.5rem); box-sizing: border-box; }
+
+/* Responsif HP: dashboard + Produk tidak meluber ke samping. */
+.admin-main, .admin-shell > *, .product-card, .product-grid > * { min-width: 0; }
+.admin-table { max-width: 100%; }
+@media (max-width: 640px) {
+  .product-grid { grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); }
+  .product-actions .btn { flex: 1 1 100%; white-space: normal; }
+  .footer-links { gap: 0.15rem 0.25rem; }
+  .footer-link { padding: 0.4rem 0.45rem; }
+  .admin-main { padding-inline: 0.85rem; }
+  .dashboard-head, .admin-head { flex-wrap: wrap; }
+  .detail-layout { gap: 1.1rem; }
+  .room3d-panel { padding: 0.8rem 0.9rem; }
+}
+@media (max-width: 400px) {
+  .product-grid { grid-template-columns: minmax(0, 1fr); }
+  .product-cover { aspect-ratio: 16 / 10; }
+}
+
+/* Menu header saat login bertambah Daftar Pinjam + Usulan Buku:
+   rapatkan sedikit di laptop kecil supaya tidak meluber. */
+@media (min-width: 1024px) and (max-width: 1320px) {
+  .nav { gap: 0.15rem; }
+  .nav-link { padding: 0.5rem 0.55rem; font-size: 0.88rem; }
+}
+
+/* ============================================================
+   Perbaikan uji localhost 2026-12-27 — tambahan di akhir saja.
+   ============================================================ */
+/* Favorit: kartu tidak melebar penuh saat favorit sedikit. */
+.favorites-grid {
+  grid-template-columns: repeat(auto-fill, minmax(150px, 180px));
+  justify-content: start;
+}
+.favorites-grid .product-cover { max-height: 240px; }
+@media (max-width: 640px) {
+  .favorites-grid { grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr)); }
+}
+/* Fullscreen 3D: wadah + HUD tepat muat viewport, tidak terpotong kanan. */
+.walk-wrap, .walk-wrap:fullscreen, .walk-wrap.pseudo-fullscreen {
+  box-sizing: border-box; max-width: 100%;
+}
+.walk-wrap:fullscreen, .walk-wrap.pseudo-fullscreen {
+  width: 100%; height: 100dvh; overflow: hidden;
+}
+.room3d-wrap .walk-hud {
+  box-sizing: border-box; min-width: 0; overflow-x: hidden;
+}
+.room3d-wrap .walk-hud > * { min-width: 0; max-width: 100%; }
+.room3d-wrap .walk-hud-locate-inline { flex: 1 1 160px; min-width: 0; }
+.room3d-wrap .walk-hud-locate-inline input { min-width: 0; }
+.room3d-wrap .room3d-canvas, .room3d-wrap .room3d-canvas canvas {
+  max-width: 100%; box-sizing: border-box;
+}
+/* Dialog Meja Admin/panel baca di atas toolbar dan tidak tertutupnya. */
+.room3d-wrap .admin-panel, .room3d-wrap .reader-panel {
+  z-index: 12;
+  top: calc(50% + 2.2rem);
+  max-height: calc(100% - 8.5rem);
+  box-sizing: border-box;
+}
+@media (max-height: 560px) {
+  .room3d-wrap .admin-panel, .room3d-wrap .reader-panel {
+    top: calc(50% + 1.6rem);
+    max-height: calc(100% - 6.5rem);
+  }
+}
+
+/* ============================================================
+   Panel baca 3D + fullscreen 2026-12-27 — tambahan di akhir saja.
+   Kontrol jalan bawah & HUD atas selalu absolute di dalam wadah
+   fullscreen, jadi tidak terpotong di bawah fold. Wadah fullscreen
+   dipaksa tepat seukuran viewport: tinggi 100% (= tinggi <main>)
+   adalah penyebab kontrol bawah jatuh di bawah layar.
+   ============================================================ */
+.room3d-wrap.walk-wrap:fullscreen,
+.room3d-wrap.walk-wrap.pseudo-fullscreen {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100dvh !important;
+  min-height: 0 !important;
+  max-width: none !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+}
+.room3d-wrap .walk-touch {
+  position: absolute;
+  right: max(0.6rem, env(safe-area-inset-right));
+  bottom: max(0.6rem, env(safe-area-inset-bottom));
+  z-index: 10;
+  max-width: calc(100% - 1.2rem);
+  box-sizing: border-box;
+}
+.room3d-wrap.walk-wrap:fullscreen .walk-touch,
+.room3d-wrap.walk-wrap.pseudo-fullscreen .walk-touch {
+  position: absolute;
+  right: max(0.6rem, env(safe-area-inset-right));
+  bottom: max(0.6rem, env(safe-area-inset-bottom));
+  z-index: 10;
+}
+.room3d-wrap .walk-hud {
+  position: absolute;
+  left: max(0.6rem, env(safe-area-inset-left));
+  right: max(0.6rem, env(safe-area-inset-right));
+  top: max(0.6rem, env(safe-area-inset-top));
+  z-index: 10;
+  max-width: calc(100% - 1.2rem);
+  box-sizing: border-box;
+}
+.room3d-wrap.walk-wrap:fullscreen .walk-hud,
+.room3d-wrap.walk-wrap.pseudo-fullscreen .walk-hud {
+  position: absolute;
+  left: max(0.6rem, env(safe-area-inset-left));
+  right: max(0.6rem, env(safe-area-inset-right));
+  top: max(0.6rem, env(safe-area-inset-top));
+  z-index: 10;
+  max-height: 42%;
+}
+.room3d-wrap.walk-wrap:fullscreen .walk-aim,
+.room3d-wrap.walk-wrap.pseudo-fullscreen .walk-aim {
+  position: absolute;
+  bottom: calc(max(0.6rem, env(safe-area-inset-bottom)) + 7.4rem);
+  z-index: 10;
+}
+.room3d-wrap.walk-wrap:fullscreen .walk-zone,
+.room3d-wrap.walk-wrap.pseudo-fullscreen .walk-zone {
+  position: absolute;
+  bottom: max(0.6rem, env(safe-area-inset-bottom));
+  z-index: 10;
+}
+
+/* ============================================================
+   Perbaikan terakhir 2026-12-27 — tambahan di akhir saja.
+   Fullscreen 3D: native :fullscreen sudah seukuran viewport,
+   jadi wadah 100% x 100% (bukan 100vw di dalam container
+   berpadding yang menggeser toolbar keluar kanan). Pseudo
+   fixed inset 0 selebar jendela. HUD membungkus (wrap),
+   tidak ada scroll horizontal, form cari menyusut.
+   ============================================================ */
+.room3d-wrap.walk-wrap:fullscreen {
+  position: relative !important;
+  inset: auto !important;
+  left: 0 !important; top: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  max-width: 100% !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+}
+.room3d-wrap.walk-wrap.pseudo-fullscreen {
+  position: fixed !important;
+  inset: 0 !important;
+  left: 0 !important; top: 0 !important;
+  width: 100% !important;
+  height: 100dvh !important;
+  min-height: 0 !important;
+  max-width: 100% !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+}
+.room3d-wrap.walk-wrap:fullscreen .walk-hud,
+.room3d-wrap.walk-wrap.pseudo-fullscreen .walk-hud,
+.room3d-wrap .walk-hud {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.35rem;
+  left: max(0.6rem, env(safe-area-inset-left));
+  right: max(0.6rem, env(safe-area-inset-right));
+  top: max(0.6rem, env(safe-area-inset-top));
+  width: auto;
+  max-width: calc(100% - 1.2rem);
+  max-height: calc(100% - 8rem);
+  overflow-x: hidden;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+.room3d-wrap .walk-hud > * { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.room3d-wrap .walk-hud .btn { flex: 0 1 auto; white-space: nowrap; }
+.room3d-wrap .walk-hud-locate-inline {
+  display: flex;
+  flex: 1 1 220px;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+  gap: 0.35rem;
+  align-items: center;
+}
+.room3d-wrap .walk-hud-locate-inline input {
+  flex: 1 1 110px;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.room3d-wrap .walk-hud-locate-inline .btn { flex: 0 1 auto; }
+.room3d-wrap.walk-wrap:fullscreen .walk-touch,
+.room3d-wrap.walk-wrap.pseudo-fullscreen .walk-touch,
+.room3d-wrap .walk-touch {
+  position: absolute;
+  right: max(0.6rem, env(safe-area-inset-right));
+  bottom: max(0.6rem, env(safe-area-inset-bottom));
+  z-index: 10;
+  max-width: calc(100% - 1.2rem);
+  box-sizing: border-box;
+}
+/* Panel baca: isi bergulir di dalam panel, tombol aksi
+   menempel (sticky) di bawah panel dan selalu terlihat. */
+.room3d-wrap .reader-panel {
+  max-height: calc(100% - 1.2rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  padding-bottom: 0;
+}
+.room3d-wrap .reader-panel .reader-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: center;
+  margin: 0.75rem -1.4rem 0;
+  padding: 0.7rem 1.4rem calc(0.9rem + env(safe-area-inset-bottom));
+  background: #123f33;
+  border-top: 1px solid rgba(201, 162, 75, 0.55);
+}
+@media (max-width: 640px) {
+  .room3d-wrap .reader-panel .reader-actions {
+    margin-inline: -0.8rem;
+    padding-inline: 0.8rem;
+  }
+}
+.book3d-page-indicator { white-space: normal; }
+.room3d-wrap .reader-panel {
+  top: calc(50% + 1.4rem);
+  max-height: calc(100% - 6.5rem);
+}
+@media (max-height: 560px) {
+  .room3d-wrap .reader-panel {
+    top: calc(50% + 1rem);
+    max-height: calc(100% - 4.5rem);
+  }
+}
+
+/* ============================================================
+   Penutup 2026-12-27 — fullscreen native/pseudo dipaksa tepat
+   viewport. Inline height:100% pada wadah native sama dengan
+   tinggi <main> yang panjang, sehingga walk-touch absolute
+   bottom jatuh di bawah viewport. Blok terakhir ini menang
+   atas inline style lewat !important; hanya berlaku saat
+   :fullscreen/pseudo, layout normal pulih saat keluar.
+   ============================================================ */
+.room3d-wrap.walk-wrap:fullscreen,
+.room3d-wrap.walk-wrap.pseudo-fullscreen {
+  position: fixed !important;
+  inset: 0 !important;
+  left: 0 !important;
+  top: 0 !important;
+  width: 100vw !important;
+  height: 100dvh !important;
+  max-height: 100dvh !important;
+  min-height: 0 !important;
+  max-width: 100vw !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+}
+.room3d-wrap.walk-wrap:fullscreen .walk-touch,
+.room3d-wrap.walk-wrap.pseudo-fullscreen .walk-touch {
+  position: absolute !important;
+  right: max(0.6rem, env(safe-area-inset-right)) !important;
+  bottom: max(0.6rem, env(safe-area-inset-bottom)) !important;
+  z-index: 30 !important;
+}
+.room3d-wrap.walk-wrap:fullscreen .walk-zone,
+.room3d-wrap.walk-wrap.pseudo-fullscreen .walk-zone {
+  position: absolute !important;
+  bottom: max(0.6rem, env(safe-area-inset-bottom)) !important;
+  z-index: 30 !important;
+}
+.room3d-wrap.walk-wrap:fullscreen .room3d-canvas,
+.room3d-wrap.walk-wrap.pseudo-fullscreen .room3d-canvas {
+  position: absolute !important;
+  inset: 0 !important;
+  z-index: 0 !important;
+}
+
+
+/* Penutup 2 2026-12-27 — pseudo-fullscreen saja (native dihapus):
+   wadah fixed inset 0 tepat seukuran viewport, HUD + kontrol
+   bawah di dalam wadah, canvas mengisi penuh tanpa geser. */
+.room3d-wrap.walk-wrap.pseudo-fullscreen {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100dvh !important;
+  max-width: none !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+  z-index: 9999;
+}
+.room3d-wrap.walk-wrap.pseudo-fullscreen .room3d-canvas {
+  position: absolute !important;
+  inset: 0 !important;
+  overflow: hidden !important;
+}
+.room3d-wrap.walk-wrap.pseudo-fullscreen .walk-hud {
+  left: 0.6rem !important;
+  right: 0.6rem !important;
+  max-width: calc(100% - 1.2rem) !important;
+  box-sizing: border-box !important;
+}
+.room3d-wrap.walk-wrap.pseudo-fullscreen .walk-touch {
+  right: 0.6rem !important;
+  bottom: 0.6rem !important;
+  max-width: calc(100% - 1.2rem) !important;
+  box-sizing: border-box !important;
+}
+
+/* Pseudo-fullscreen: tinggi dari inset, bukan 100dvh (Chrome) */
+.room3d-wrap.walk-wrap.pseudo-fullscreen {
+  position: fixed !important; inset: 0 !important;
+  width: auto !important; height: auto !important;
+  max-width: none !important; max-height: none !important;
+}

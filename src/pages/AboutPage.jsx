@@ -1,9 +1,10 @@
 // ============================================================
-// pages/AboutPage.jsx — tentang aplikasi dan tim pengembang.
-// Isi nama anggota kelompokmu di daftar TIM di bawah.
+// pages/AboutPage.jsx — tentang aplikasi, tim pengembang,
+// kontak, dan jam buka (dari pengaturan admin).
 // ============================================================
-
+import { useEffect, useState } from 'react';
 import QrLink from '../components/QrLink.jsx';
+import { cachedSettings } from '../services/db.js';
 
 const TIM = [
   { nama: 'Andi Taufiq Zuhair Pangeran', nim: '1003250072', peran: 'Frontend — halaman katalog & pencarian' },
@@ -12,11 +13,24 @@ const TIM = [
 ];
 
 export default function AboutPage() {
+  const [settings, setSettings] = useState(() => cachedSettings());
+
+  useEffect(() => {
+    const onSettings = (event) => {
+      if (event.detail) setSettings((prev) => ({ ...prev, ...event.detail }));
+    };
+    window.addEventListener('perpuskita-settings', onSettings);
+    return () => window.removeEventListener('perpuskita-settings', onSettings);
+  }, []);
+
+  const libraryName = settings.libraryName?.trim() || 'PerpusKita';
+  const openHours = settings.openHours?.trim();
+
   return (
     <main className="container page-enter narrow">
-      <h1>Tentang PerpusKita</h1>
+      <h1>Tentang {libraryName}</h1>
       <p>
-        PerpusKita adalah katalog buku perpustakaan kampus berbasis web.
+        {libraryName} adalah katalog buku perpustakaan kampus berbasis web.
         Mahasiswa dapat mencari buku, melihat detail, menyusun daftar pinjam,
         mengajukan peminjaman, dan mengusulkan buku baru — tanpa harus
         datang dan mengantre di rak untuk mengecek ketersediaan.
@@ -26,6 +40,31 @@ export default function AboutPage() {
         antarmuka dibangun dengan <strong>React + Vite</strong>, dan tampilan
         dirancang responsif untuk HP, tablet, dan desktop.
       </p>
+
+      <h2>Kontak &amp; Jam Buka</h2>
+      <ul className="team-list">
+        <li className="team-item">
+          <strong>Hubungi Admin Perpustakaan</strong>
+          <span>
+            Masuk ke akunmu, lalu hubungi admin lewat dashboard atau
+            notifikasi di dalam aplikasi. Pesanmu tercatat dan dibalas
+            melalui notifikasi yang sama.
+          </span>
+        </li>
+        <li className="team-item">
+          <strong>Lokasi</strong>
+          <span>
+            Perpustakaan kampus Institut Teknologi Tangerang Selatan.
+            Tanyakan denah rak buku yang kamu cari di halaman detail buku.
+          </span>
+        </li>
+        {openHours && (
+          <li className="team-item">
+            <strong>Jam Buka</strong>
+            <span>{openHours}</span>
+          </li>
+        )}
+      </ul>
 
       <h2>Tim Pengembang</h2>
       <ul className="team-list">
@@ -41,7 +80,7 @@ export default function AboutPage() {
 
       <h2>Coba di HP Kamu</h2>
       <p>
-        Scan QR ini buat buka PerpusKita dari HP kamu.
+        Scan QR ini buat buka {libraryName} dari HP kamu.
       </p>
       <QrLink url={window.location.origin} />
     </main>

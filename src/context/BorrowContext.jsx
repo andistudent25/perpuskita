@@ -1,65 +1,100 @@
 // ============================================================
 // context/BorrowContext.jsx — state global PerpusKita:
-// 1) Daftar Pinjam (buku yang mau dipinjam), dan
-// 2) Pinjaman aktif (setelah form terkirim), tersimpan di
-//    localStorage supaya tenggatnya tetap terlihat walau
-//    halaman dimuat ulang. (Context API, materi M11)
+// 1) Daftar Pinjam (buku yang mau dipinjam, state lokal),
+// 2) Pinjaman Saya (dari database Supabase lewat services/db.js,
+//    BUKAN localStorage), dan
+// 3) Daftar beli / Pesanan Saya (localStorage per pengguna,
+//    harga final disimpan apa adanya dari pemanggil).
+// Semua fungsi pinjaman bersifat async dan melempar error
+// Bahasa Indonesia dari db.js bila gagal — tidak ada sukses palsu.
 // ============================================================
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from './AuthContext.jsx';
+import {
+  cachedSettings,
+  createLoan,
+  extendLoanDb,
+  fetchMyLoans,
+  fetchSettings,
+  loanFineAmount,
+  requestFineVerification as requestFineVerificationDb,
+  returnLoanDb,
+} from '../services/db.js';
+import { effectivePrice } from '../services/pricing.js';
 
 const BorrowContext = createContext(null);
-const LOANS_KEY = 'perpuskita-loans';
 const CART_KEY = 'perpuskita-cart';
+const LEGACY_LOANS_KEY = 'perpuskita-loans';
 const scopedKey = (key, userId) => `${key}:${userId || 'guest'}`;
 
-// Harga buku deterministik dari judul (simulasi toko buku).
-export function bookPrice(book) {
-  // Buku upload berbayar memakai harga yang diisi peng-upload/admin.
-  if (Number(book?.price) > 0) return Number(book.price);
-  const key = String(book?.id || book?.title || '');
-  let hash = 0;
-  for (let i = 0; i < key.length; i += 1) hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
-  return 45000 + (hash % 29) * 5000; // Rp45.000 – Rp185.000
-}
-export function formatRupiah(n) {
-  return `Rp${n.toLocaleString('id-ID')}`;
-}
-// Denda keterlambatan: Rp1.000 per hari.
+// Harga akhir satu sumber: pricing.js. Pemanggil yang sudah punya
+// harga final (mis. setelah override admin) meneruskannya lewat
+// book.price dan harga itu yang disimpan, tidak dihitung ulang.
+export const bookPrice = effectivePrice;
+export { formatRupiah } from '../services/pricing.js';
+
+// Denda keterlambatan menurut tarif pengaturan (finePerDay).
 export function loanFine(loan) {
-  if (loan.dendaDibayar) return 0;
-  const days = Math.ceil((Date.now() - new Date(loan.tanggalKembali)) / 86400000);
-  return days > 0 ? days * 1000 : 0;
+  return loanFineAmount(loan, cachedSettings().finePerDay);
 }
 
 export function BorrowProvider({ children }) {
   const { user } = useAuth();
   const storageUserId = user?.id || null;
-  const skipLoansPersist = useRef(false);
   const skipCartPersist = useRef(false);
+  const loansRequestRef = useRef(0);
   const [items, setItems] = useState([]);
-  const [loans, setLoans] = useState(() => {
-    try { return JSON.parse(localStorage.getItem(scopedKey(LOANS_KEY, storageUserId))) || []; } catch { return []; }
-  });
+  const [loans, setLoans] = useState([]);
+  const [loansLoading, setLoansLoading] = useState(false);
+  const [loansError, setLoansError] = useState('');
   const [cart, setCart] = useState(() => {
     try { return JSON.parse(localStorage.getItem(scopedKey(CART_KEY, storageUserId))) || []; } catch { return []; }
   });
 
-  useEffect(() => {
-    skipLoansPersist.current = true;
-    skipCartPersist.current = true;
-    const readScoped = (key) => { try { return JSON.parse(localStorage.getItem(scopedKey(key, storageUserId))) || []; } catch { return []; } };
-    setLoans(readScoped(LOANS_KEY));
-    setCart(readScoped(CART_KEY));
-    setItems([]);
+  // Muat ulang pinjaman dari database. Tamu: daftar kosong.
+  // Melempar error (sudah dicatat ke loansError) supaya pemanggil
+  // yang menunggu bisa menampilkan pesan jujur.
+  const refreshLoans = useCallback(async () => {
+    const requestId = ++loansRequestRef.current;
+    if (!storageUserId) {
+      setLoans([]);
+      setLoansError('');
+      setLoansLoading(false);
+      return [];
+    }
+    setLoansLoading(true);
+    try {
+      const [rows] = await Promise.all([fetchMyLoans(), fetchSettings()]);
+      if (loansRequestRef.current !== requestId) return rows;
+      setLoans(rows);
+      setLoansError('');
+      return rows;
+    } catch (err) {
+      if (loansRequestRef.current === requestId) {
+        setLoansError(err?.message || 'Pinjaman gagal dimuat dari database.');
+      }
+      throw err;
+    } finally {
+      if (loansRequestRef.current === requestId) setLoansLoading(false);
+    }
   }, [storageUserId]);
+
+  // Ganti pengguna: daftar beli mengikuti akun, daftar pinjam
+  // dikosongkan, pinjaman dimuat dari database akun tersebut.
   useEffect(() => {
-    if (skipLoansPersist.current) { skipLoansPersist.current = false; return; }
-    localStorage.setItem(scopedKey(LOANS_KEY, storageUserId), JSON.stringify(loans));
-  }, [loans, storageUserId]);
+    skipCartPersist.current = true;
+    try { setCart(JSON.parse(localStorage.getItem(scopedKey(CART_KEY, storageUserId))) || []); }
+    catch { setCart([]); }
+    setItems([]);
+    // Pinjaman lama di localStorage tidak dipakai lagi.
+    try { localStorage.removeItem(scopedKey(LEGACY_LOANS_KEY, storageUserId)); } catch { /* abaikan */ }
+    refreshLoans().catch(() => { /* pesan sudah ada di loansError */ });
+  }, [storageUserId, refreshLoans]);
+
   useEffect(() => {
     if (skipCartPersist.current) { skipCartPersist.current = false; return; }
-    localStorage.setItem(scopedKey(CART_KEY, storageUserId), JSON.stringify(cart));
+    try { localStorage.setItem(scopedKey(CART_KEY, storageUserId), JSON.stringify(cart)); }
+    catch { /* penyimpanan penuh: daftar beli tetap hidup di state */ }
   }, [cart, storageUserId]);
 
   function addBook(book) {
@@ -77,54 +112,100 @@ export function BorrowProvider({ children }) {
     return items.some((b) => b.id === id);
   }
 
-  // Catat pinjaman aktif: masa pinjam 7 hari dari tanggal pinjam.
-  function addLoan({ nama, nim, tanggal, books, nomor }) {
-    const start = new Date(`${tanggal}T00:00:00`);
-    const due = new Date(start);
-    due.setDate(due.getDate() + 7);
-    const loan = {
-      id: `loan-${Date.now()}`,
+  function resolveLoan(idOrLoan) {
+    if (idOrLoan && typeof idOrLoan === 'object') return idOrLoan;
+    return loans.find((loan) => String(loan.id) === String(idOrLoan)) || { id: idOrLoan };
+  }
+  function replaceLoan(updated) {
+    setLoans((prev) => prev.map((loan) => (String(loan.id) === String(updated.id) ? updated : loan)));
+  }
+  function requireUser() {
+    if (!storageUserId) throw new Error('Masuk terlebih dahulu untuk melanjutkan.');
+  }
+
+  // Buat pinjaman di database. Lama pinjam dari pengaturan
+  // (cachedSettings().loanDays) kecuali pemanggil menentukan lain.
+  // Parameter lama seperti tanggal/nomor diabaikan: tanggal dan
+  // nomor pinjaman ditentukan database.
+  async function addLoan({ nama, nim, books, loanDays } = {}) {
+    requireUser();
+    if (!Array.isArray(books) || books.length === 0) {
+      throw new Error('Pilih minimal satu buku untuk dipinjam.');
+    }
+    const loan = await createLoan({
       nama,
       nim,
-      nomor,
-      tanggalPinjam: start.toISOString(),
-      tanggalKembali: due.toISOString(),
-      diperpanjang: false,
-      books: books.map((b) => ({ id: b.id, title: b.title, authors: b.authors })),
-    };
-    setLoans((prev) => [loan, ...prev]);
+      books,
+      loanDays: loanDays ?? cachedSettings().loanDays,
+    });
+    setLoans((prev) => [loan, ...prev.filter((l) => String(l.id) !== String(loan.id))]);
+    setLoansError('');
     return loan;
   }
 
-  // Perpanjang sekali, tambah 7 hari.
-  function extendLoan(id) {
-    setLoans((prev) =>
-      prev.map((loan) => {
-        if (loan.id !== id || loan.diperpanjang) return loan;
-        const due = new Date(loan.tanggalKembali);
-        due.setDate(due.getDate() + 7);
-        return { ...loan, tanggalKembali: due.toISOString(), diperpanjang: true };
-      }),
-    );
+  // Perpanjang sekali, tambah lama pinjam pengaturan (atau days).
+  async function extendLoan(idOrLoan, days) {
+    requireUser();
+    const loan = resolveLoan(idOrLoan);
+    if (loan.returned) throw new Error('Pinjaman ini sudah dikembalikan, tidak bisa diperpanjang.');
+    if (loan.diperpanjang) throw new Error('Pinjaman ini sudah pernah diperpanjang.');
+    const updated = await extendLoanDb(loan, days ?? cachedSettings().loanDays);
+    replaceLoan(updated);
+    return updated;
   }
 
-  function returnLoan(id) {
-    setLoans((prev) => prev.filter((loan) => loan.id !== id));
+  // Tandai kembali di database. Pinjaman TETAP tampil di daftar
+  // dengan status returned, tidak dihapus begitu saja.
+  async function returnLoan(idOrLoan) {
+    requireUser();
+    const loan = resolveLoan(idOrLoan);
+    if (loan.returned) return loan;
+    const updated = await returnLoanDb(loan.id);
+    replaceLoan(updated);
+    return updated;
   }
 
-  // Bayar denda keterlambatan: denda dianggap lunas, pinjaman tetap aktif.
-  function payFine(id) {
-    setLoans((prev) =>
-      prev.map((loan) => (loan.id === id ? { ...loan, dendaDibayar: true } : loan)),
-    );
+  // Sudah Scan QRIS denda: minta verifikasi admin.
+  // Status menjadi menunggu_verifikasi, BUKAN lunas — lunas hanya
+  // setelah admin memverifikasi di database.
+  async function requestFineVerification(idOrLoan, amount) {
+    requireUser();
+    const loan = resolveLoan(idOrLoan);
+    const fine = amount ?? loanFine(loan);
+    if (!(fine > 0)) throw new Error('Tidak ada denda yang perlu dibayar untuk pinjaman ini.');
+    if (loan.fineStatus === 'menunggu_verifikasi') {
+      throw new Error('Pembayaran denda pinjaman ini sudah menunggu verifikasi admin.');
+    }
+    const result = await requestFineVerificationDb(loan, fine);
+    if (!result?.marked && !result?.notified) {
+      throw new Error('Pembayaran denda belum tercatat di database. Coba lagi sebentar.');
+    }
+    const updated = { ...loan, fineStatus: 'menunggu_verifikasi', dendaDibayar: false };
+    replaceLoan(updated);
+    return { ...updated, marked: Boolean(result.marked), notified: Boolean(result.notified) };
   }
 
-  // Keranjang belanja buku
+  // Alias lama untuk pemanggil yang belum beralih (mis. Meja Admin
+  // 3D). Perilakunya jujur: meminta verifikasi admin, bukan lunas.
+  const payFine = (idOrLoan, amount) => requestFineVerification(idOrLoan, amount);
+
+  // Daftar beli (Pesanan Saya). Harga yang disimpan adalah harga
+  // final dari pemanggil (book.price bila ada); tanpa harga,
+  // dihitung sekali lewat effectivePrice. Tidak dihitung ulang
+  // di halaman pesanan supaya total QRIS dan order selalu sama.
   function addToCart(book) {
     setCart((prev) =>
       prev.some((b) => b.id === book.id)
         ? prev
-        : [...prev, { id: book.id, title: book.title, authors: book.authors, coverId: book.coverId, price: bookPrice(book) }],
+        : [...prev, {
+          id: book.id,
+          title: book.title,
+          authors: book.authors || (book.author ? [book.author] : []),
+          coverId: book.coverId || null,
+          coverPath: book.coverPath || null,
+          pdfPath: book.pdfPath || null,
+          price: book.price != null ? Number(book.price) || 0 : effectivePrice(book),
+        }],
     );
   }
   function removeFromCart(id) {
@@ -140,10 +221,13 @@ export function BorrowProvider({ children }) {
   const value = useMemo(
     () => ({
       items, addBook, removeBook, clearBooks, isBorrowed,
-      loans, addLoan, extendLoan, returnLoan, payFine,
+      loans, loansLoading, loansError, refreshLoans,
+      addLoan, extendLoan, returnLoan, requestFineVerification, payFine,
       cart, addToCart, removeFromCart, clearCart, inCart,
     }),
-    [items, loans, cart],
+    // Fungsi-fungsi di atas membaca loans/cart/user terbaru;
+    // memo diperbarui setiap state yang mereka baca berubah.
+    [items, loans, loansLoading, loansError, refreshLoans, cart, storageUserId], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   return (
