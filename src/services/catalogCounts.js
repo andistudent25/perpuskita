@@ -3,6 +3,30 @@ export function normCatalogText(value) {
   return String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+
+// Alias nama kategori -> label kanonis katalog. "Koleksi Baru"
+// adalah nama RAK yang kadang tersimpan di field category buku
+// database; tanpa pelipatan ini buku posted tampil di Produk
+// sebagai Koleksi Umum tetapi tabel Kategori admin menghitung
+// Koleksi Umum 0. Sastra/novel satu subjek dengan Fiksi, dst.
+export const CATEGORY_ALIASES = {
+  umum: 'Koleksi Umum',
+  'koleksi umum': 'Koleksi Umum',
+  'koleksi kampus': 'Koleksi Umum',
+  'koleksi baru': 'Koleksi Umum',
+  sastra: 'Fiksi', novel: 'Fiksi', fiction: 'Fiksi',
+  programming: 'Pemrograman', komputer: 'Pemrograman',
+  'ilmu komputer': 'Pemrograman', teknologi: 'Pemrograman', informatika: 'Pemrograman',
+  science: 'Sains', 'ilmu pengetahuan': 'Sains',
+  history: 'Sejarah',
+  business: 'Bisnis', ekonomi: 'Bisnis', manajemen: 'Bisnis',
+  art: 'Seni', desain: 'Seni', musik: 'Seni',
+};
+export function canonicalCategoryLabel(label) {
+  const raw = String(label || '').trim();
+  return CATEGORY_ALIASES[normCatalogText(raw)] || raw || 'Koleksi Umum';
+}
+
 // Hitungan murni bersama. posted = buku DB status posted,
 // catalogRows = buku OL bertanda category label subjeknya.
 export function countCatalog({ posted = [], catalogRows = [], overrides = {} } = {}) {
@@ -19,7 +43,7 @@ export function countCatalog({ posted = [], catalogRows = [], overrides = {} } =
     if (!normCatalogText(title) || seen.has(key)) return;
     seen.add(key);
     const rawLabel = String(categoryLabel || '').trim();
-    const label = /^(umum|koleksi umum|koleksi kampus)$/i.test(rawLabel) ? 'Koleksi Umum' : (rawLabel || 'Koleksi Umum');
+    const label = CATEGORY_ALIASES[normCatalogText(rawLabel)] || rawLabel || 'Koleksi Umum';
     const catKey = normCatalogText(label);
     if (!perCategoryMap.has(catKey)) perCategoryMap.set(catKey, { label, value: 0 });
     perCategoryMap.get(catKey).value += 1;
@@ -100,4 +124,51 @@ export function parseCatalogCache(raw, today) {
     if (!data || data.date !== today || !Array.isArray(data.results)) return null;
     return data.results.filter((r) => r?.key && Array.isArray(r.books));
   } catch { return null; }
+}
+
+// Baris tabel Kategori admin dari hitungan bersama countCatalog:
+// semua kategori subjek (urutan sama dengan chip Produk dan
+// Statistik), lalu Koleksi Umum (buku database posted), lalu
+// kategori lain yang benar-benar punya buku. Kategori database
+// tanpa buku dan bukan subjek (mis. Sastra 0) tidak tampil
+// sebagai baris sendiri; aksi edit/hapus hanya untuk baris yang
+// punya baris database (dbCategory), subjek katalog murni tidak.
+export function categoryTableRows(counts, subjectLabels = [], dbCategories = []) {
+  const byNorm = counts?.countsByNorm || {};
+  const dbByNorm = new Map();
+  for (const row of dbCategories || []) {
+    const name = String(row?.name || '').trim();
+    if (name) dbByNorm.set(normCatalogText(canonicalCategoryLabel(name)), row);
+  }
+  const ordered = [...subjectLabels, 'Koleksi Umum'];
+  const seen = new Set(ordered.map((label) => normCatalogText(label)));
+  const extras = (counts?.perCategory || [])
+    .map((row) => row.label)
+    .filter((label) => !seen.has(normCatalogText(label)))
+    .sort((a, b) => a.localeCompare(b, 'id'));
+  return [...ordered, ...extras].map((label) => ({
+    label,
+    value: byNorm[normCatalogText(label)] || 0,
+    dbCategory: dbByNorm.get(normCatalogText(label)) || null,
+  }));
+}
+
+// Gabung hasil endpoint subjek yang kurang (< limit) dengan hasil
+// fallback search API subjek yang sama: dedupe per id, atau
+// judul+penulis pertama bila id kosong, urutan hasil utama dulu,
+// berhenti tepat di limit.
+export function mergeSubjectBooks(primary = [], fallback = [], limit = 24) {
+  const seen = new Set();
+  const merged = [];
+  for (const book of [...(primary || []), ...(fallback || [])]) {
+    if (merged.length >= limit) break;
+    if (!book) continue;
+    const key = book.id
+      ? `id:${book.id}`
+      : `${normCatalogText(book.title)}|${normCatalogText((book.authors || [])[0] || book.author)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(book);
+  }
+  return merged;
 }

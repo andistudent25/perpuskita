@@ -12,7 +12,10 @@ import { daysRemaining } from '../utils/daysRemaining.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext.jsx';
 import AppDialog from '../components/AppDialog.jsx';
-import { countCatalog, fetchSharedCatalog, incompleteSubjects } from '../services/catalog.js';
+import {
+  CATALOG_CATEGORIES, categoryTableRows, countCatalog,
+  fetchSharedCatalog, incompleteSubjects,
+} from '../services/catalog.js';
 import { effectivePrice, formatRupiah } from '../services/pricing.js';
 import {
   fetchAllLoans, verifyFineDb, returnLoanDb, extendLoanDb, loanFineAmount,
@@ -265,7 +268,18 @@ export default function AdminDashboard({ onNavigate, onToast }) {
     ['Buku katalog Open Library terhitung', bookCountsReady ? bookCounts.catalogCounted : '…'],
     ['Total katalog', bookCountsReady ? bookCounts.total : '…'],
   ];
-  const categoryBars = Object.entries(categoryCounts).sort((a, b) => b[1] - a[1]);
+  // Baris tabel Kategori + bar Statistik dari hitungan bersama:
+  // subjek katalog (urutan chip Produk) + Koleksi Umum + kategori
+  // lain berbuku; kategori database 0 buku bukan subjek tidak
+  // tampil sendiri (Sastra terlipat ke Fiksi di countCatalog).
+  const categoryRows = categoryTableRows(
+    bookCounts,
+    CATALOG_CATEGORIES.map((c) => c.label),
+    categories || [],
+  );
+  const categoryBars = categoryRows
+    .filter((row) => row.value > 0)
+    .map((row) => [row.label, row.value]);
   const maxCategory = Math.max(1, ...categoryBars.map(([, n]) => n));
 
   const shownLoans = (loans || []).filter((l) => match(
@@ -1133,17 +1147,20 @@ export default function AdminDashboard({ onNavigate, onToast }) {
                 onChange={(e) => setNewCategory(e.target.value)} />
               <button type="submit" className="btn btn-primary" disabled={!!busy}>+ Tambah Kategori</button>
             </form>
-            {categories === null ? <p className="admin-sub" role="status">Memuat kategori dari database…</p> : (
+            {categories === null || !bookCountsReady ? <p className="admin-sub" role="status">Memuat kategori dan hitungan katalog…</p> : (
               <div style={{ overflowX: 'auto' }}>
                 <table className="admin-table category-table">
                   <thead><tr><th style={{ width: 36 }}>No</th><th>Kategori</th><th>Jumlah Buku</th><th>Aksi</th></tr></thead>
                   <tbody>
-                    {categories.filter((c) => match(c.name)).map((c, i) => (
-                      <tr key={c.name}>
+                    {categoryRows.filter((row) => match(row.label)).map((row, i) => {
+                      const c = row.dbCategory;
+                      return (
+                      <tr key={row.label}>
                         <td>{i + 1}</td>
-                        <td>{c.name}</td>
-                        <td>{bookCounts.countsByNorm[normText(c.name)] || 0} buku</td>
+                        <td>{row.label}</td>
+                        <td>{row.value} buku</td>
                         <td>
+                          {c ? (
                           <span className="admin-user-actions">
                             <button type="button" className="btn btn-ghost" title="Edit Nama" aria-label="Edit Nama"
                               disabled={!!busy}
@@ -1167,9 +1184,11 @@ export default function AdminDashboard({ onNavigate, onToast }) {
                               {ICONS.hapus}
                             </button>
                           </span>
+                          ) : <span className="admin-sub">Katalog</span>}
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

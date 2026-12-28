@@ -9,12 +9,13 @@ import { fetchBooksBySubject, searchBooks } from './api.js';
 import { fetchPostedBooks, fetchOverrides } from './db.js';
 import {
   countCatalog, incompleteSubjects, mergeCatalogResults,
-  isCompleteCatalog, parseCatalogCache,
+  isCompleteCatalog, parseCatalogCache, mergeSubjectBooks,
 } from './catalogCounts.js';
 
 export {
   countCatalog, incompleteSubjects, normCatalogText,
   mergeCatalogResults, isCompleteCatalog, parseCatalogCache,
+  mergeSubjectBooks, categoryTableRows, canonicalCategoryLabel,
 } from './catalogCounts.js';
 
 export const CATALOG_CATEGORIES = [
@@ -27,9 +28,25 @@ export const CATALOG_CATEGORIES = [
 ];
 
 async function fetchSubject(category) {
-  const rows = category.key === 'science'
-    ? await searchBooks('subject:science', 24)
-    : await fetchBooksBySubject(category.key, 24);
+  // Endpoint subjek kadang pulang kurang dari 24 (Fiksi 11,
+  // Bisnis 23, Seni 21 saat audit online). Bila kurang, lengkapi
+  // dari search API subjek yang sama lalu gabung dedupe sampai
+  // 24; retry backoff di pemanggil tetap jalan bila masih kurang.
+  let rows = [];
+  try {
+    rows = category.key === 'science'
+      ? await searchBooks('subject:science', 24)
+      : await fetchBooksBySubject(category.key, 24);
+  } catch (error) {
+    if (category.key === 'science') throw error;
+    rows = [];
+  }
+  if (rows.length < 24) {
+    try {
+      const fallback = await searchBooks(`subject:${category.key}`, 48);
+      rows = mergeSubjectBooks(rows, fallback, 24);
+    } catch { /* hasil utama tetap dipakai, retry pemanggil */ }
+  }
   return { ...category, books: rows };
 }
 

@@ -30,6 +30,7 @@ import { loadAisles } from '../utils/loadAisles.js';
 import { createLatestRequest } from '../utils/latestRequest.js';
 import { bookPullSound, isMuted, setMuted, successSound } from '../services/sounds.js';
 import { findNearestBook } from '../services/nearestBook.js';
+import { bookMatchesLocate } from '../services/locateBook.js';
 
 const AISLES = [
   { subject: 'programming', label: 'Blok A · Pemrograman' },
@@ -1887,16 +1888,37 @@ export function initLibrary(container, aisleBooks, postedBooks, cb, apiRef, { in
   // ---------- Penunjuk lokasi buku: garis cahaya + penanda ----------
   // Garis cahaya berupa tabung terang (LineBasicMaterial selalu
   // 1px dan tidak terlihat dari pintu masuk).
+  // fog:false + toneMapped:false supaya kuning tetap menyala
+  // dari pintu masuk; renderOrder tinggi agar tidak tertutup
+  // karpet/rak; selubung glow transparan di sekeliling tabung.
+  const guideMat = new THREE.MeshBasicMaterial({
+    color: 0xffe14a, fog: false, toneMapped: false,
+    transparent: true, opacity: 0.96,
+  });
   const guideLine = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.055, 0.055, 1, 10),
-    new THREE.MeshBasicMaterial({ color: 0xffd24a }),
+    new THREE.CylinderGeometry(0.09, 0.09, 1, 12),
+    guideMat,
   );
+  guideLine.renderOrder = 20;
   guideLine.visible = false;
   scene.add(guideLine);
+  const guideGlow = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.2, 0.2, 1, 12),
+    new THREE.MeshBasicMaterial({
+      color: 0xffc21a, fog: false, toneMapped: false,
+      transparent: true, opacity: 0.26, depthWrite: false,
+    }),
+  );
+  guideGlow.renderOrder = 19;
+  guideGlow.visible = false;
+  scene.add(guideGlow);
   const marker = new THREE.Mesh(
     new THREE.ConeGeometry(0.34, 0.8, 12),
-    new THREE.MeshBasicMaterial({ color: 0xffd24a }),
+    new THREE.MeshBasicMaterial({
+      color: 0xffe14a, fog: false, toneMapped: false,
+    }),
   );
+  marker.renderOrder = 20;
   marker.rotation.x = Math.PI;
   marker.visible = false;
   scene.add(marker);
@@ -2069,17 +2091,15 @@ export function initLibrary(container, aisleBooks, postedBooks, cb, apiRef, { in
       scene.fog.color.set(night ? 0x0d1220 : 0x241a10);
     },
     locateBook(title) {
-      // Cocokkan longgar: abaikan tanda baca/aksen dan terima
-      // potongan judul, jadi "harry" menemukan judul lengkapnya.
-      const norm = (s) => String(s)
-        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-        .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-      const query = norm(title);
-      const mesh = query && bookMeshes.find(
-        (m) => norm(m.userData.book.title).includes(query),
+      // Cocok substring ternormalisasi judul + penulis (semua
+      // kata query wajib ada): "Knuth" menemukan buku karyanya
+      // walau judul tidak memuat nama itu.
+      const mesh = bookMeshes.find(
+        (m) => bookMatchesLocate(m.userData.book, title),
       );
       locateTarget = mesh || null;
       guideLine.visible = Boolean(mesh);
+      guideGlow.visible = Boolean(mesh);
       marker.visible = Boolean(mesh);
       return mesh ? {
         label: mesh.userData.shelfLabel || '',
@@ -2091,6 +2111,7 @@ export function initLibrary(container, aisleBooks, postedBooks, cb, apiRef, { in
     clearLocate() {
       locateTarget = null;
       guideLine.visible = false;
+      guideGlow.visible = false;
       marker.visible = false;
     },
     sit() {
@@ -2430,8 +2451,8 @@ export function initLibrary(container, aisleBooks, postedBooks, cb, apiRef, { in
     minutePivot.rotation.z = -(now.getMinutes() + now.getSeconds() / 60) * Math.PI / 30;
     // Penunjuk buku mengikuti pemain
     if (locateTarget) {
-      const from = new THREE.Vector3(player.pos.x, 0.09, player.pos.z);
-      const to = new THREE.Vector3(locateTarget.position.x, 0.09, locateTarget.position.z);
+      const from = new THREE.Vector3(player.pos.x, 0.17, player.pos.z);
+      const to = new THREE.Vector3(locateTarget.position.x, 0.17, locateTarget.position.z);
       const dir = to.clone().sub(from);
       const len = Math.max(dir.length(), 0.001);
       guideLine.position.copy(from).add(to).multiplyScalar(0.5);
@@ -2439,6 +2460,9 @@ export function initLibrary(container, aisleBooks, postedBooks, cb, apiRef, { in
       guideLine.quaternion.setFromUnitVectors(
         new THREE.Vector3(0, 1, 0), dir.normalize(),
       );
+      guideGlow.position.copy(guideLine.position);
+      guideGlow.scale.copy(guideLine.scale);
+      guideGlow.quaternion.copy(guideLine.quaternion);
       marker.position.set(
         locateTarget.position.x,
         locateTarget.position.y + 0.85 + Math.sin(t * 3.2) * 0.12,
