@@ -2863,3 +2863,18 @@ table.category-table thead, table.category-table tbody {
 }
 table.category-table tbody { display: table-row-group !important; }
 .category-table td:last-child .admin-user-actions { justify-content: flex-end !important; }
+
+/* Sisa UI dashboard: email sidebar satu baris + ekspor tepat di bawah judulnya. */
+.admin-profile-chip { gap: 0.55rem; padding: 0.65rem; }
+.admin-profile-chip img, .admin-profile-chip .admin-avatar-fallback { width: 40px; height: 40px; }
+.admin-profile-chip small:not(.admin-role) {
+  font-size: 0.58rem; line-height: 1.35; white-space: nowrap;
+  overflow: visible; text-overflow: clip; overflow-wrap: normal; word-break: normal;
+}
+.settings-layout > .settings-export { grid-column: 1 / -1; display: grid; gap: 0.35rem; justify-items: start; }
+.settings-export h2, .settings-export .admin-sub { margin: 0; }
+.settings-export .admin-user-actions { margin: 0.25rem 0 0.6rem; }
+.settings-layout > .admin-form, .settings-layout > .settings-cards { grid-row: 3; }
+@media (max-width: 900px) {
+  .settings-layout > .admin-form, .settings-layout > .settings-cards { grid-row: auto; }
+}

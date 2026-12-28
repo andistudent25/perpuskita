@@ -1250,16 +1250,18 @@ export default function AdminDashboard({ onNavigate, onToast }) {
           <div className="settings-layout">
             <h1>Pengaturan Perpustakaan</h1>
             {errorBox('settings', 'Pengaturan')}
-            <h2>Ekspor Data Database</h2>
-            <p className="admin-sub">
-              Unduh salinan JSON data database saat ini (pengguna, pinjaman, pesanan,
-              usulan, buku, kategori, pengaturan). Hanya baca; tidak ada pulihkan dari berkas.
-            </p>
-            <div className="admin-user-actions">
-              <button type="button" className="btn btn-primary" onClick={exportDbJson}>
-                Unduh Ekspor JSON
-              </button>
-            </div>
+            <section className="settings-export">
+              <h2>Ekspor Data Database</h2>
+              <p className="admin-sub">
+                Unduh salinan JSON data database saat ini (pengguna, pinjaman, pesanan,
+                usulan, buku, kategori, pengaturan). Hanya baca; tidak ada pulihkan dari berkas.
+              </p>
+              <div className="admin-user-actions">
+                <button type="button" className="btn btn-primary" onClick={exportDbJson}>
+                  Unduh Ekspor JSON
+                </button>
+              </div>
+            </section>
             <form className="admin-form" onSubmit={async (e) => {
               e.preventDefault();
               const done = await act('settings', () => saveSettings({
