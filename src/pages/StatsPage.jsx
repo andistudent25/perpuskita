@@ -9,7 +9,10 @@
 // ============================================================
 import { useEffect, useState } from 'react';
 import { ErrorState, LoadingSkeleton } from '../components/StatusViews.jsx';
-import { CATALOG_CATEGORIES, fetchSharedCatalog, incompleteSubjects } from '../services/catalog.js';
+import {
+  CATALOG_CATEGORIES, categoryTableRows, fetchSharedCatalog,
+  incompleteSubjects,
+} from '../services/catalog.js';
 import { saneYear } from '../services/pricing.js';
 
 const CATEGORIES = CATALOG_CATEGORIES;
@@ -57,7 +60,11 @@ export default function StatsPage() {
         }
 
         const catalog = counts.catalog;
-        const perCategory = counts.perCategory;
+        // Urutan sama dengan chip Produk + tabel Kategori admin:
+        // subjek katalog, Koleksi Umum, kategori lain berbuku.
+        const perCategory = categoryTableRows(
+          counts, CATEGORIES.map((c) => c.label), [],
+        ).filter((row) => row.value > 0);
 
         const decades = {};
         const authors = {};
