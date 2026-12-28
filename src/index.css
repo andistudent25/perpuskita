@@ -2922,3 +2922,41 @@ table.category-table tbody { display: table-row-group !important; }
   overflow-wrap: normal !important; word-break: normal !important;
   font-size: 0.84rem;
 }
+
+/* Panel baca 3D di bawah header fixed/sticky: judul, subtitle,
+   dan kontrol lembar terlihat saat dibuka tanpa scroll awal. */
+.room3d-wrap .reader-panel {
+  position: fixed !important;
+  left: 50% !important;
+  top: calc(64px + 0.6rem) !important;
+  transform: translateX(-50%) !important;
+  animation: none !important;
+  z-index: 40 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  width: min(540px, calc(100vw - 1.5rem)) !important;
+  max-height: calc(100dvh - 64px - 1.2rem) !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  box-sizing: border-box !important;
+}
+.room3d-wrap .reader-panel > h2,
+.room3d-wrap .reader-panel > .reader-meta { flex: 0 0 auto; }
+.room3d-wrap .reader-panel .book3d-wrap {
+  flex: 1 1 auto; min-height: 0; overflow: hidden !important;
+  display: flex; flex-direction: column; align-items: center;
+}
+.room3d-wrap .reader-panel .book3d-scene { flex: 0 1 auto; min-height: 0; }
+.room3d-wrap .reader-panel .book3d-controls {
+  position: sticky !important; bottom: 4.4rem !important; z-index: 3;
+  flex: 0 0 auto; width: 100%;
+}
+.room3d-wrap .reader-panel .reader-actions {
+  position: sticky !important; bottom: 0 !important; flex: 0 0 auto;
+}
+@media (max-height: 720px) {
+  .room3d-wrap .reader-panel .book3d-book { width: 132px !important; height: 187px !important; }
+  .room3d-wrap .reader-panel .book3d-shadow { width: 132px !important; }
+  .room3d-wrap .reader-panel .book3d-scene { padding-top: 0.2rem !important; }
+  .room3d-wrap .reader-panel h2 { font-size: 1.15rem; }
+}
