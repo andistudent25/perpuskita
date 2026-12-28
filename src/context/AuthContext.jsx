@@ -1,54 +1,116 @@
-// Authentication is exclusively managed by Supabase Auth.
-// No browser-stored passwords, client-side accounts, or client-trusted roles.
-import { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { recordLogin } from '../services/store.js';
+// Autentikasi hanya lewat Supabase Auth. Tidak ada kata sandi di browser,
+// akun lokal, atau peran yang dipercaya dari sisi klien: pendaftar selalu
+// berperan "user" (trigger database), admin hanya dinaikkan di database.
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { isBlockedStatus, signedFileUrl } from '../services/db.js';
 import { supabase } from '../services/supabase.js';
 
 const AuthContext = createContext(null);
+export const BLOCKED_MESSAGE = 'Akunmu diblokir admin. Hubungi pengelola perpustakaan untuk membuka blokir.';
 
 function requireSupabase() {
   if (!supabase) throw new Error('Layanan autentikasi belum dikonfigurasi. Hubungi pengelola.');
   return supabase;
 }
 
+// Pesan error Supabase diterjemahkan; pesan mentah tidak pernah ditampilkan.
+function friendlyAuthError(error, fallback) {
+  console.error('[auth]', error);
+  const msg = String(error?.message || '');
+  if (/already registered|already exists|user already/i.test(msg)) {
+    return new Error('Email ini sudah terdaftar. Silakan masuk atau pakai email lain.');
+  }
+  if (/password.*(weak|short|least)|weak password/i.test(msg)) {
+    return new Error('Kata sandi terlalu lemah. Minimal 10 karakter, mengandung huruf dan angka.');
+  }
+  if (/rate limit|too many/i.test(msg)) {
+    return new Error('Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.');
+  }
+  if (/captcha/i.test(msg)) {
+    return new Error('Verifikasi keamanan belum selesai. Selesaikan captcha lalu coba lagi.');
+  }
+  if (/invalid.*email|email.*invalid/i.test(msg)) return new Error('Format email tidak valid.');
+  if (/failed to fetch|network/i.test(msg)) {
+    return new Error('Koneksi gagal. Periksa internet lalu coba lagi.');
+  }
+  if (/same password|different from the old/i.test(msg)) {
+    return new Error('Kata sandi baru harus berbeda dari kata sandi lama.');
+  }
+  return new Error(fallback);
+}
+
+async function photoUrlFor(photoPath) {
+  if (!photoPath) return null;
+  const text = String(photoPath);
+  // Foto lama berupa URL publik bucket privat: ubah jadi signed URL.
+  // URL eksternal non-bucket dibiarkan; path Storage ditandatangani.
+  if (/^https?:\/\//i.test(text) && !text.includes('/perpuskita-files/')) return text;
+  return signedFileUrl(text);
+}
+
 async function profileFor(authUser) {
   const client = requireSupabase();
-  const { data, error } = await client.from('profiles')
-    .select('id,name,email,role,photo_url')
+  // Toleran kolom: coba lengkap (status/nim), mundur ke subset bila
+  // kolomnya belum ada di database.
+  let { data, error } = await client.from('profiles')
+    .select('id,name,email,role,status,photo_url,nim')
     .eq('id', authUser.id)
     .maybeSingle();
-  if (error) throw new Error('Profil akun tidak dapat diverifikasi.');
-  // Missing profile defaults to a non-privileged role. Admin status is never
-  // inferred from user_metadata, localStorage, URL parameters, or form input.
+  if (error) {
+    console.warn('[auth] profil lengkap gagal, coba subset:', error.message);
+    ({ data, error } = await client.from('profiles')
+      .select('id,name,email,role,photo_url')
+      .eq('id', authUser.id)
+      .maybeSingle());
+  }
+  if (error) throw new Error('Profil akun tidak dapat diverifikasi. Coba masuk lagi.');
+  if (isBlockedStatus(data?.status)) {
+    await client.auth.signOut().catch(() => {});
+    throw new Error(BLOCKED_MESSAGE);
+  }
+  // Profil belum ada -> peran paling rendah. Admin tidak pernah ditebak
+  // dari user_metadata, localStorage, URL, atau isian form.
   return {
     id: authUser.id,
     name: data?.name || authUser.user_metadata?.name || authUser.email?.split('@')[0] || 'Pengguna',
-    email: authUser.email || '',
+    email: data?.email || authUser.email || '',
     role: data?.role === 'admin' ? 'admin' : 'user',
-    photo: data?.photo_url || null,
+    status: data?.status || 'active',
+    nim: data?.nim || '',
+    photoPath: data?.photo_url || null,
+    photo: await photoUrlFor(data?.photo_url),
   };
 }
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [authError, setAuthError] = useState('');
+  const blockedNotifiedFor = useRef(null);
 
   useEffect(() => {
-    // Remove legacy client-side account/session stores from earlier insecure builds.
+    // Bersihkan penyimpanan akun/sesi lokal dari versi lama yang tidak aman.
     try {
       localStorage.removeItem('perpuskita-users');
       localStorage.removeItem('perpuskita-session');
       localStorage.removeItem('perpuskita-login-lock');
-    } catch { /* storage may be unavailable in privacy mode */ }
+    } catch { /* storage mungkin tidak tersedia di mode privat */ }
     if (!supabase) { setLoading(false); return undefined; }
     let alive = true;
     const hydrate = async (authUser) => {
       if (!authUser) { if (alive) setUser(null); return; }
       try {
         const profile = await profileFor(authUser);
-        if (alive) setUser(profile);
-      } catch {
-        if (alive) setUser(null);
+        if (alive) { setUser(profile); setAuthError(''); }
+      } catch (error) {
+        if (!alive) return;
+        setUser(null);
+        // Sesi yang dipulihkan ternyata diblokir: beri tahu lewat toast App.
+        if (error?.message === BLOCKED_MESSAGE && blockedNotifiedFor.current !== authUser.id) {
+          blockedNotifiedFor.current = authUser.id;
+          setAuthError(BLOCKED_MESSAGE);
+          window.dispatchEvent(new CustomEvent('perpuskita-auth-error', { detail: BLOCKED_MESSAGE }));
+        }
       }
     };
     supabase.auth.getSession().then(({ data, error }) => {
@@ -58,7 +120,7 @@ export function AuthProvider({ children }) {
       if (alive) setLoading(false);
     });
     const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
-      // Defer Supabase queries outside the auth callback to avoid lock contention.
+      // Tunda query Supabase di luar callback auth agar tidak berebut kunci.
       Promise.resolve().then(() => hydrate(session?.user || null));
     });
     return () => { alive = false; listener.subscription.unsubscribe(); };
@@ -71,14 +133,14 @@ export function AuthProvider({ children }) {
     }
     const cleanEmail = email.trim().toLowerCase();
     const cleanName = name.trim();
+    // Hanya nama di metadata: peran tidak pernah dikirim dari klien,
+    // trigger database membuat profil role=user untuk semua pendaftar.
     const { data, error } = await client.auth.signUp({
       email: cleanEmail,
       password,
       options: { data: { name: cleanName }, captchaToken: window.__captchaToken || undefined },
     });
-    if (error) throw new Error(error.message);
-    // The database trigger creates a least-privilege profile (role=user).
-    // Do not attempt client-side role/profile provisioning before email verification.
+    if (error) throw friendlyAuthError(error, 'Pendaftaran gagal. Coba lagi sebentar.');
     if (!data.session) return { needsOtp: true, email: cleanEmail, name: cleanName };
     const found = await profileFor(data.user);
     setUser(found);
@@ -91,10 +153,11 @@ export function AuthProvider({ children }) {
       email: email.trim().toLowerCase(), password,
       options: { captchaToken: window.__captchaToken || undefined },
     });
-    if (error) throw new Error('Email atau kata sandi salah.');
+    if (error) throw friendlyAuthError(error, 'Email atau kata sandi salah.');
+    // profileFor melempar pesan blokir (dan signOut) bila status diblokir.
     const found = await profileFor(data.user);
     setUser(found);
-    recordLogin({ name: found.name, email: found.email, role: found.role });
+    setAuthError('');
     return found;
   }
 
@@ -104,7 +167,7 @@ export function AuthProvider({ children }) {
     if (error) throw new Error('Kode OTP salah atau sudah kedaluwarsa.');
     const found = await profileFor(data.user);
     setUser(found);
-    recordLogin(found);
+    setAuthError('');
     return found;
   }
 
@@ -132,20 +195,26 @@ export function AuthProvider({ children }) {
       const { error: uploadError } = await client.storage.from('perpuskita-files').upload(path, blob, {
         contentType: match[1], upsert: false, cacheControl: '3600',
       });
-      if (uploadError) throw new Error('Foto gagal diunggah. Periksa kebijakan Storage.');
-      update.photo_url = client.storage.from('perpuskita-files').getPublicUrl(path).data.publicUrl;
+      if (uploadError) throw new Error('Foto gagal diunggah. Coba lagi sebentar.');
+      // Bucket privat: simpan PATH saja, tampilkan lewat signed URL.
+      update.photo_url = path;
     }
     if (patch.password) {
       if (!/^(?=.*[A-Za-z])(?=.*\d).{10,}$/.test(patch.password)) {
         throw new Error('Kata sandi minimal 10 karakter, mengandung huruf dan angka.');
       }
       const { error } = await client.auth.updateUser({ password: patch.password });
-      if (error) throw new Error(error.message);
+      if (error) throw friendlyAuthError(error, 'Kata sandi gagal diubah. Coba lagi.');
     }
     if (Object.keys(update).length) {
       const { error } = await client.from('profiles').update(update).eq('id', user.id);
-      if (error) throw new Error('Profil gagal diperbarui.');
-      setUser((current) => ({ ...current, ...(update.name ? { name: update.name } : {}), ...(update.photo_url ? { photo: update.photo_url } : {}) }));
+      if (error) throw new Error('Profil gagal diperbarui. Coba lagi.');
+      const photo = update.photo_url ? await photoUrlFor(update.photo_url) : undefined;
+      setUser((current) => (current ? {
+        ...current,
+        ...(update.name ? { name: update.name } : {}),
+        ...(update.photo_url ? { photo, photoPath: update.photo_url } : {}),
+      } : current));
     }
   }
 
@@ -160,19 +229,19 @@ export function AuthProvider({ children }) {
     });
     if (verifyError) throw new Error('Kata sandi lama tidak cocok.');
     const { error } = await client.auth.updateUser({ password: newPassword });
-    if (error) throw new Error(error.message);
+    if (error) throw friendlyAuthError(error, 'Kata sandi gagal diubah. Coba lagi.');
   }
 
   async function resetPassword(email) {
     const client = requireSupabase();
     const { error } = await client.auth.resetPasswordForEmail(email.trim().toLowerCase());
-    if (error) throw new Error(error.message);
+    if (error) throw friendlyAuthError(error, 'Tautan atur ulang gagal dikirim. Coba lagi.');
   }
 
   const value = useMemo(() => ({
-    user, loading, isAdmin: user?.role === 'admin', register, login, logout,
+    user, loading, authError, isAdmin: user?.role === 'admin', register, login, logout,
     updateProfile, changePassword, resetPassword, verifyOtp,
-  }), [user, loading]);
+  }), [user, loading, authError]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

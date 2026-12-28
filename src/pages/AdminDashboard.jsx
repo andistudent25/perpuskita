@@ -1,32 +1,98 @@
 // ============================================================
 // pages/AdminDashboard.jsx — dashboard admin lengkap & tersendiri.
-// Tanpa header/footer publik. Admin mengontrol semuanya:
-// ringkasan, pinjaman, buku (tambah/edit/hapus), pesanan,
-// persetujuan usulan, pengguna, statistik, pengaturan,
-// catatan aktivitas, dan profil admin (foto + kata sandi).
+// Tanpa header/footer publik. Semua data transaksi berasal dari
+// database lewat services/db.js (pinjaman, pesanan, usulan,
+// buku + moderasi, pengguna, kategori, override katalog,
+// pengaturan, notifikasi, aktivitas). Katalog Open Library
+// tetap dari services/api.js dengan override database.
+// Tidak ada lagi localStorage untuk transaksi, tidak ada
+// sukses palsu: pesan berhasil hanya sesudah database sukses.
 // ============================================================
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { supabase } from '../services/supabase.js';
+import { daysRemaining } from '../utils/daysRemaining.js';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext.jsx';
 import AppDialog from '../components/AppDialog.jsx';
-import { useBorrow, bookPrice, formatRupiah, loanFine } from '../context/BorrowContext.jsx';
+import { countCatalog, fetchSharedCatalog, incompleteSubjects } from '../services/catalog.js';
+import { effectivePrice, formatRupiah } from '../services/pricing.js';
 import {
-  readJson, writeJson, getSettings, logActivity, getCategories, getCoupons, saveCoupons,
-  ORDERS_KEY, PROPOSALS_KEY, SETTINGS_KEY, ACTIVITY_KEY,
-  CATEGORIES_KEY, LOGIN_HISTORY_KEY,
-} from '../services/store.js';
+  fetchAllLoans, verifyFineDb, returnLoanDb, extendLoanDb, loanFineAmount,
+  fetchAllOrders, updateOrderStatus,
+  fetchAllProposals, updateProposalStatus, deleteProposal,
+  fetchAllBooks, createBook, updateBook, moderateBook, deleteBook,
+  uploadBookFile, signedFileUrl, withSignedCovers,
+  fetchProfiles, updateProfileStatus, deleteProfile, isBlockedStatus,
+  fetchCategories, saveCategory, deleteCategory,
+  fetchOverrides, saveOverride as saveOverrideDb,
+  fetchNotifications, markNotificationsRead, deleteAllNotifications,
+  fetchSettings, saveSettings, cachedSettings, fetchActivity,
+} from '../services/db.js';
 
+const RAK = ['Koleksi Baru', 'Pemrograman', 'Sains', 'Sejarah', 'Fiksi', 'Bisnis', 'Seni', 'Sastra', 'Koleksi Umum'];
 
-export default function AdminDashboard({ onNavigate, onToast, theme, onToggleTheme }) {
+const Icon = ({ d, extra }) => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+    <path d={d} />{extra}
+  </svg>
+);
+const ICONS = {
+  proses: <Icon d="M21 12a9 9 0 1 1-3-6.7" extra={<path d="M21 3v6h-6" />} />,
+  setujui: <Icon d="M4 12l5 5L20 6" />,
+  tolak: <Icon d="M5 5l14 14M19 5L5 19" />,
+  hapus: <Icon d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14" />,
+  edit: <Icon d="M17 3l4 4L8 20l-5 1 1-5z" />,
+  harga: <Icon d="M12 7v10M15 9.5c-.6-1-1.7-1.5-3-1.5-1.7 0-3 .9-3 2.2 0 3 6 1.6 6 4.1 0 1.3-1.3 2.2-3 2.2-1.3 0-2.4-.5-3-1.5" extra={<circle cx="12" cy="12" r="9" />} />,
+  diskon: <Icon d="M20 12l-8 8-9-9V4h7l10 8z" extra={<circle cx="7.5" cy="7.5" r="1.5" />} />,
+  file: <Icon d="M6 2h8l5 5v15H6z" extra={<path d="M14 2v5h5" />} />,
+  sampul: <Icon d="M21 16l-5-5-9 9" extra={<><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="10" r="2" /></>} />,
+  posting: <Icon d="M12 19V5M5 12l7-7 7 7" />,
+  draft: <Icon d="M6 3h12v18l-3-2-3 2-3-2-3 2z" />,
+  blokir: <Icon d="M5.6 5.6l12.8 12.8" extra={<circle cx="12" cy="12" r="9" />} />,
+  aktifkan: <Icon d="M4 12l5 5L20 6" />,
+};
+
+const normText = (v) => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+const tanggal = (v) => (v ? new Date(v).toLocaleDateString('id-ID') : '-');
+const tanggalJam = (v) => (v ? new Date(v).toLocaleString('id-ID') : '-');
+
+export default function AdminDashboard({ onNavigate, onToast }) {
   const { user, logout, updateProfile, changePassword } = useAuth();
-  const { loans, cart, items: borrowQueue, returnLoan, extendLoan } = useBorrow();
   const [section, setSection] = useState('overview');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [query, setQuery] = useState('');
   const menuToggle = useRef(null);
   const mainPanel = useRef(null);
+
+  // Data database. null = belum dimuat (jangan tampilkan 0 palsu).
+  const [users, setUsers] = useState(null);
+  const [loans, setLoans] = useState(null);
+  const [orders, setOrders] = useState(null);
+  const [proposals, setProposals] = useState(null);
+  const [books, setBooks] = useState(null);
+  const [categories, setCategories] = useState(null);
+  const [overrides, setOverrides] = useState({});
+  const [notifications, setNotifications] = useState(null);
+  const [activity, setActivity] = useState(null);
+  const [settings, setSettings] = useState(cachedSettings);
+  const [errors, setErrors] = useState({});
+  const [busy, setBusy] = useState('');
+
+  const [catalog, setCatalog] = useState(null); // null = belum dimuat
+  const [catalogError, setCatalogError] = useState('');
+  const [overrideCovers, setOverrideCovers] = useState({});
+  const [catPage, setCatPage] = useState(0);
+  const [modPage, setModPage] = useState(0);
+  const [bookForm, setBookForm] = useState(null);
+  const [actionModal, setActionModal] = useState(null);
+  const [detailUsulan, setDetailUsulan] = useState(null);
+  const [newCategory, setNewCategory] = useState('');
+  const [profileName, setProfileName] = useState(user?.name || '');
+  const [passwords, setPasswords] = useState({ old: '', next: '' });
+
   const navigateSection = (next) => {
     setSection(next);
     setQuery('');
+    setCatPage(0);
+    setModPage(0);
     if (window.matchMedia('(max-width: 820px)').matches) {
       setMenuOpen(false);
       requestAnimationFrame(() => {
@@ -35,112 +101,88 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
       });
     }
   };
-  const [query, setQuery] = useState('');
-  const [users, setUsers] = useState([]);
-  const [usersStatus, setUsersStatus] = useState('loading');
-  const [usersRefresh, setUsersRefresh] = useState(0);
-  const [books, setBooks] = useState(() => readJson('perpuskita-custom-books', []));
-  const [orders, setOrders] = useState(() => readJson(ORDERS_KEY, []));
-  const [proposals, setProposals] = useState(() => readJson(PROPOSALS_KEY, []));
-  const [settings, setSettings] = useState(getSettings);
-  const [activity] = useState(() => readJson(ACTIVITY_KEY, []));
-  const [profileName, setProfileName] = useState(user?.name || '');
-  const [passwords, setPasswords] = useState({ old: '', next: '' });
-  const [bookForm, setBookForm] = useState(null);
-  const [categories, setCategories] = useState(getCategories);
-  const [newCategory, setNewCategory] = useState('');
-  const [showNotif, setShowNotif] = useState(false);
-  const [detailUsulan, setDetailUsulan] = useState(null);
-  const [catalog, setCatalog] = useState([]);
-  const [catPage, setCatPage] = useState(0); const [modPage, setModPage] = useState(0);
-  const [actionModal, setActionModal] = useState(null);
-  const [editUser, setEditUser] = useState(null);
-  const [showEditPassword, setShowEditPassword] = useState(false);
-  const [newAccount, setNewAccount] = useState(null);
-  const [deletedCategory, setDeletedCategory] = useState(null);
-  const [overrides, setOverrides] = useState(() => readJson('perpuskita-catalog-overrides', {}));
-  useEffect(() => {
-    import('../services/api.js').then(({ fetchBooksBySubject }) =>
-      Promise.all(['programming','science','history','fiction','business','art'].map((c) => fetchBooksBySubject(c).catch(() => [])))
-        .then((all) => setCatalog(all.flat())));
-  }, []);
-  const saveOverride = (id, patch) => {
-    const next = { ...overrides, [id]: { ...(overrides[id] || {}), ...patch } };
-    setOverrides(next); writeJson('perpuskita-catalog-overrides', next); onToast('Kontrol buku disimpan');
-    import('../services/supabase.js').then(async ({ supabase }) => {
-      if (!supabase) return;
-      const o = next[id] || {};
-      await supabase.from('catalog_overrides').upsert({ book_id: String(id), price: o.price ?? null, discount: o.discount || 0, hidden: !!o.hidden });
-    }).catch(() => {});
-  };
-  const [loginHistory] = useState(() => readJson(LOGIN_HISTORY_KEY, []));
 
-  // Keep directory loading and errors separate from the other dashboard data.
+  // ---------- Muat data ----------
+  const load = useCallback(async (only) => {
+    const jobs = {
+      users: async () => setUsers(await fetchProfiles()),
+      loans: async () => setLoans(await fetchAllLoans()),
+      orders: async () => setOrders(await fetchAllOrders()),
+      proposals: async () => setProposals(await fetchAllProposals()),
+      books: async () => setBooks(await withSignedCovers(await fetchAllBooks())),
+      categories: async () => setCategories(await fetchCategories()),
+      overrides: async () => setOverrides(await fetchOverrides()),
+      notifications: async () => setNotifications(await fetchNotifications()),
+      activity: async () => setActivity(await fetchActivity()),
+      settings: async () => setSettings(await fetchSettings()),
+    };
+    const keys = only ? [only] : Object.keys(jobs);
+    const settled = await Promise.allSettled(keys.map((k) => jobs[k]()));
+    setErrors((prev) => {
+      const next = { ...prev };
+      settled.forEach((r, i) => {
+        if (r.status === 'rejected') next[keys[i]] = r.reason?.message || 'Gagal memuat data dari database.';
+        else delete next[keys[i]];
+      });
+      return next;
+    });
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
   useEffect(() => {
     let active = true;
-    setUsersStatus('loading');
     (async () => {
+      // Katalog bersama dengan Statistik publik (services/catalog.js):
+      // satu pengambilan ter-cache + coba ulang subjek gagal, jadi
+      // total admin dan publik tidak beda lagi.
       try {
-        const { supabase } = await import('../services/supabase.js');
-        if (!supabase) {
-          if (active) setUsersStatus('unavailable');
-          return;
-        }
-        const { data, error } = await supabase.from('profiles')
-          .select('id,name,email,role,photo_url,status').order('created_at', { ascending: false });
-        if (error) throw error;
+        const shared = await fetchSharedCatalog();
         if (!active) return;
-        setUsers((data || []).map((profile) => ({
-          id: profile.id, name: profile.name || '', email: profile.email || '',
-          role: profile.role === 'admin' ? 'admin' : 'user', photo: profile.photo_url, status: profile.status,
-        })));
-        setUsersStatus('ready');
+        setCatalog(shared.catalogRows);
+        const incomplete = shared.incomplete?.length
+          ? shared.incomplete
+          : incompleteSubjects(shared.results, shared.counts);
+        if (shared.unavailable.length || incomplete.length) {
+          const parts = [
+            ...(shared.unavailable || []).map((c) => c.label),
+            ...incomplete.map((c) => `${c.label} (${c.got} buku)`),
+          ];
+          setCatalogError(`Sebagian katalog Open Library belum lengkap: ${parts.join(', ')}. Total katalog sementara, hitungan sama dengan Statistik publik.`);
+        }
       } catch {
-        if (active) setUsersStatus('error');
+        if (!active) return;
+        setCatalog([]);
+        setCatalogError('Katalog Open Library gagal dimuat. Periksa koneksi lalu muat ulang halaman.');
       }
     })();
     return () => { active = false; };
-  }, [usersRefresh]);
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const { supabase } = await import('../services/supabase.js');
-        if (!supabase) return;
-        const { data } = await supabase.from('proposals').select('*').order('created_at', { ascending: false });
-        const { data: dbOrders } = await supabase.from('orders').select('*').order('created_at', { ascending: false });
-        if (dbOrders?.length) setOrders((local) => {
-          const seen = new Set(local.map((o) => o.id));
-          return [...dbOrders.filter((d) => !seen.has(d.id)).map((d) => ({ id: d.id, buyer: d.buyer, email: d.email, books: d.books || [], total: d.total, status: d.status, at: d.created_at })), ...local];
-        });
-        const { data: dbBooks } = await supabase.from('books').select('*').order('created_at', { ascending: false });
-        if (dbBooks?.length) setBooks((local) => {
-          const seen = new Set(local.map((b) => b.id));
-          return [...dbBooks.filter((d) => !seen.has(d.id)).map((d) => ({ id: d.id, title: d.title, authors: [d.author], category: d.category, shelf: d.shelf, price: d.price, free: !d.price, status: d.status, owner: d.owner, cover: d.cover_url })), ...local];
-        });
-        if (!data?.length) return;
-        setProposals((local) => {
-          const seen = new Set(local.map((p) => `${p.judul}|${p.namaPengusul}`));
-          const fromDb = data
-            .filter((d) => !seen.has(`${d.title}|${d.proposer}`))
-            .map((d) => ({ id: d.id, at: d.created_at, judul: d.title, penulis: d.author, namaPengusul: d.proposer, alasan: d.reason, status: d.status }));
-          return [...fromDb, ...local];
-        });
-      } catch { /* offline */ }
-    })();
   }, []);
+
+  // Sampul override katalog adalah path Storage privat: minta signed URL.
+  useEffect(() => {
+    const paths = Object.entries(overrides)
+      .filter(([, ov]) => ov?.cover_url && !overrideCovers[ov.cover_url])
+      .map(([, ov]) => ov.cover_url);
+    if (!paths.length) return;
+    let active = true;
+    Promise.all(paths.map(async (p) => [p, await signedFileUrl(p)])).then((pairs) => {
+      if (active) setOverrideCovers((prev) => ({ ...prev, ...Object.fromEntries(pairs) }));
+    });
+    return () => { active = false; };
+  }, [overrides]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Pintasan keyboard: 1-9 dan 0 untuk pindah menu admin.
   useEffect(() => {
-    const keys = ['overview','loans','books','orders','proposals','users','categories','stats','settings','activity'];
+    const keys = ['overview', 'loans', 'books', 'orders', 'proposals', 'users', 'categories', 'stats', 'settings', 'activity'];
     const onKey = (e) => {
       if (e.target.matches('input, textarea, select')) return;
       const idx = e.key === '0' ? 9 : Number(e.key) - 1;
-      if (idx >= 0 && idx < keys.length) setSection(keys[idx]);
+      if (idx >= 0 && idx < keys.length) navigateSection(keys[idx]);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Kunci sesi otomatis: admin keluar setelah 15 menit tidak aktif.
   useEffect(() => {
@@ -149,7 +191,7 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
       clearTimeout(timer);
       timer = setTimeout(() => {
         logout();
-        onToast('Sesi admin dikunci otomatis (15 menit tidak aktif) 🔐');
+        onToast('Sesi admin dikunci otomatis (15 menit tidak aktif)');
         onNavigate('login');
       }, 15 * 60 * 1000);
     };
@@ -160,79 +202,191 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
       clearTimeout(timer);
       events.forEach((ev) => window.removeEventListener(ev, reset));
     };
-  }, []); // null | {id?,title,author,category,free,price,cover}
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const revenue = orders
-    .filter((o) => o.status !== 'dibatalkan')
-    .reduce((sum, o) => sum + o.total, 0);
-  const pendingProposals = proposals.filter((p) => p.status === 'menunggu').length;
-  const activeLoans = loans.filter((l) => !l.returned);
+  // Jalankan aksi database: toast sukses hanya sesudah berhasil,
+  // lalu muat ulang data terkait supaya tampilan terkonfirmasi DB.
+  async function act(key, fn, { reload, success } = {}) {
+    if (busy) return;
+    setBusy(key);
+    try {
+      const result = await fn();
+      if (reload) await load(reload);
+      if (success) onToast(typeof success === 'function' ? success(result) : success);
+      return result === undefined ? true : result;
+    } catch (error) {
+      onToast(error.message || 'Aksi gagal disimpan ke database.');
+      return undefined;
+    } finally {
+      setBusy('');
+    }
+  }
+
+  // ---------- Turunan ----------
+  const match = (text) => String(text || '').toLowerCase().includes(query.toLowerCase());
+  const revenue = (orders || []).filter((o) => o.status === 'selesai')
+    .reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+  const pendingOrders = (orders || []).filter((o) => o.status === 'menunggu').length;
+  const pendingProposals = (proposals || []).filter((p) => p.status === 'menunggu').length;
+  const pendingBooks = (books || []).filter((b) => b.status === 'menunggu').length;
+  const activeLoans = (loans || []).filter((l) => !l.returned);
   const overdueLoans = activeLoans.filter(
-    (l) => l.dueDate && new Date(l.dueDate) < new Date(),
+    (l) => l.tanggalKembali && daysRemaining(l.tanggalKembali) < 0,
   );
-  const rawNotifications = [
-    ...books
-      .filter((b) => b.status === 'menunggu' || b.status === 'proses')
-      .map((b) => `↑ Upload baru “${b.title}” dari ${b.owner || 'pengguna'} — harga diajukan ${formatRupiah(b.proposedPrice || 0)}, menunggu keputusan admin`),
-    ...proposals.filter((p) => p.status === 'menunggu')
-      .map((p) => `Usulan baru: “${p.judul}” dari ${p.namaPengusul}`),
-    ...orders.filter((o) => o.status === 'menunggu')
-      .map((o) => `Pesanan #${o.id} dari ${o.buyer} menunggu`),
-    ...overdueLoans.map((l) => `⚠ Pinjaman “${l.title}” lewat tenggat`),
+  const unreadNotif = (notifications || []).filter((n) => n.status !== 'read').length;
+
+  // Satu sumber hitung buku untuk Ringkasan, Statistik admin, dan
+  // Statistik publik: buku database status posted didahulukan, lalu
+  // katalog Open Library 6 subjek; dedupe judul+penulis pertama;
+  // override hidden/deleted tidak terhitung. Total katalog = buku
+  // posted terhitung + buku Open Library terhitung. Kategori hanya
+  // dari field category — shelf/rak (mis. "Koleksi Baru") bukan
+  // kategori dan tidak pernah masuk hitungan per kategori.
+  const isPosted = (b) => normText(b.status) === 'posted';
+  const postedCount = books ? books.filter(isPosted).length : null;
+  const bookCounts = useMemo(() => countCatalog({
+    posted: (books || []).filter(isPosted),
+    catalogRows: catalog || [],
+    overrides,
+  }), [books, catalog, overrides]); // eslint-disable-line react-hooks/exhaustive-deps
+  const categoryCounts = bookCounts.counts;
+  const bookCountsReady = Boolean(books && catalog);
+
+  const stats = [
+    ['Pengguna terdaftar', users ? users.length : '…'],
+    ['Pinjaman aktif', loans ? activeLoans.length : '…'],
+    ['Pesanan menunggu', orders ? pendingOrders : '…'],
+    ['Pendapatan (selesai)', orders ? formatRupiah(revenue) : '…'],
+    ['Usulan menunggu', proposals ? pendingProposals : '…'],
+    ['Buku menunggu moderasi', books ? pendingBooks : '…'],
+    ['Buku terposting (database)', postedCount ?? '…'],
+    ['Buku katalog Open Library terhitung', bookCountsReady ? bookCounts.catalogCounted : '…'],
+    ['Total katalog', bookCountsReady ? bookCounts.total : '…'],
   ];
+  const categoryBars = Object.entries(categoryCounts).sort((a, b) => b[1] - a[1]);
+  const maxCategory = Math.max(1, ...categoryBars.map(([, n]) => n));
+
+  const shownLoans = (loans || []).filter((l) => match(
+    `${(l.books || []).map((b) => b.title).join(' ')} ${l.nama} ${l.nim}`,
+  ));
+  const shownOrders = (orders || []).filter((o) => match(`${o.buyerName} ${o.email} ${o.status} ${o.id}`));
+  const shownProposals = (proposals || []).filter((p) => match(`${p.title} ${p.author} ${p.proposer} ${p.status}`));
+  const shownUsers = (users || []).filter((u) => match(`${u.name} ${u.email} ${u.role}`));
+  const shownDbBooks = (books || []).filter((b) => match(`${b.title} ${b.author} ${b.status}`));
+  const shownCatalog = (catalog || []).filter((b) => match(
+    `${overrides[b.id]?.title_override || b.title} ${(b.authors || []).join(' ')}`,
+  ));
+  const categoryNames = (categories || []).map((c) => c.name);
 
   function exportCsv(filename, rows) {
     const safeCell = (cell) => {
       let value = String(cell ?? '');
-      // Neutralize spreadsheet formula injection in exported user-controlled cells.
       if (/^[\s\u0000-\u001f]*[=+@-]/.test(value)) value = `'${value}`;
       return `"${value.replaceAll('"', '""')}"`;
     };
-    const csv = '\uFEFF' + rows.map((row) => row.map(safeCell).join(',')).join('\r\n');
+    const csv = '﻿' + rows.map((row) => row.map(safeCell).join(',')).join('\r\n');
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url;
     a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
-    onToast(`Data diunduh: ${filename} ↓`);
+    onToast(`Data diunduh: ${filename}`);
   }
 
-  const stats = [
-    ['● Pengguna terdaftar', users.length],
-    ['Pinjaman aktif', activeLoans.length],
-    ['Buku koleksi upload', books.length],
-    ['Pesanan', orders.length],
-    ['Pendapatan', formatRupiah(revenue)],
-    ['Usulan menunggu', pendingProposals],
-  ];
+  const errorBox = (key, label) => errors[key] && (
+    <p className="admin-sub" role="alert">
+      {label} gagal dimuat dari database. {errors[key]}{' '}
+      <button type="button" className="btn btn-ghost" onClick={() => load(key)}>Coba lagi</button>
+    </p>
+  );
+  const loadingBox = (data, label) => data === null && !Object.keys(errors).length && (
+    <p className="admin-sub" role="status">Memuat {label} dari database…</p>
+  );
 
-  const categoryCounts = useMemo(() => {
-    const counts = {};
-    books.forEach((b) => {
-      const c = b.category || b.shelf || 'Koleksi Umum';
-      counts[c] = (counts[c] || 0) + 1;
-    });
-    return Object.entries(counts).sort((a, b) => b[1] - a[1]);
-  }, [books]);
-  const maxCategory = Math.max(1, ...categoryCounts.map(([, n]) => n));
+  // ---------- Aksi per modul ----------
+  const loanStatus = (l) => (l.returned ? 'Kembali'
+    : l.tanggalKembali && daysRemaining(l.tanggalKembali) < 0 ? 'Terlambat' : 'Aktif');
 
-  function save(key, setter, next, activityText) {
-    setter(next);
-    writeJson(key, next);
-    if (activityText) logActivity(user.name, activityText);
+  async function saveOverride(bookId, patch, successMsg) {
+    const saved = await act(`ov-${bookId}`, () => saveOverrideDb(bookId, patch));
+    if (!saved) return;
+    setOverrides((prev) => ({ ...prev, [bookId]: { ...(prev[bookId] || {}), ...patch, ...saved } }));
+    onToast(successMsg || 'Kontrol buku disimpan ke database');
   }
-  const saveBooks = (next, text) => save('perpuskita-custom-books', setBooks, next, text);
-  const actionIsNumber = ['price', 'modprice', 'discount'].includes(actionModal?.type);
-  const actionValueValid = !actionModal || actionModal.type === 'delete' ||
-    (actionModal.value.trim() !== '' && (actionIsNumber
-      ? Number.isFinite(Number(actionModal.value)) && Number(actionModal.value) >= 0 &&
-        (actionModal.type !== 'discount' || Number(actionModal.value) <= 90)
-      : true));
-  const saveOrders = (next, text) => save(ORDERS_KEY, setOrders, next, text);
-  const updateProposalDb = (p, status) => { import('../services/supabase.js').then(async ({ supabase }) => { if (!supabase) return; await supabase.from('proposals').update({ status }).eq('title', p.judul); }).catch(() => {}); };
-  const uploadCatalogFile = async (b, f, kind) => { saveOverride(b.id, kind==='cover' ? { coverName: f.name } : { fileName: f.name }); try { const { supabase } = await import('../services/supabase.js'); if (!supabase) return; const path = `${kind}/${b.id}-${Date.now()}-${f.name}`; const { error } = await supabase.storage.from('perpuskita-files').upload(path, f, { upsert: true }); if (error) { onToast('File belum ke storage: bucket belum dibuat'); return; } const { data } = supabase.storage.from('perpuskita-files').getPublicUrl(path); saveOverride(b.id, kind==='cover' ? { coverUrl: data.publicUrl } : { fileUrl: data.publicUrl }); onToast('File tersimpan di storage'); } catch { onToast('Upload storage gagal, nama file tercatat lokal'); } };
-  const saveProposals = (next, text) => save(PROPOSALS_KEY, setProposals, next, text);
+
+  async function uploadCatalogFile(book, file, kind) {
+    const path = await act(`up-${book.id}`, () => uploadBookFile(file, kind === 'cover' ? 'cover' : 'pdf'));
+    if (!path) return;
+    await saveOverride(book.id, kind === 'cover' ? { cover_url: path } : { pdf_url: path },
+      kind === 'cover' ? 'Sampul tersimpan di Storage' : 'File buku tersimpan di Storage');
+  }
+
+  async function submitBook(e) {
+    e.preventDefault();
+    const form = bookForm;
+    const done = await act('book-form', async () => {
+      let coverPath = form.coverPath || null;
+      let pdfPath = form.pdfPath || null;
+      if (form.coverFile) coverPath = await uploadBookFile(form.coverFile, 'cover');
+      if (form.pdfFile) pdfPath = await uploadBookFile(form.pdfFile, 'pdf');
+      const price = form.free ? 0 : Math.max(0, Number(form.price) || 0);
+      if (form.dbId) {
+        return updateBook(form.dbId, {
+          title: form.title.trim(), author: form.author.trim(),
+          category: form.category, shelf: form.shelf || 'Koleksi Umum', price,
+          cover_url: coverPath, pdf_url: pdfPath,
+        });
+      }
+      return createBook({
+        title: form.title, author: form.author, category: form.category,
+        shelf: form.shelf || 'Koleksi Baru', price, status: 'posted', coverPath, pdfPath,
+      });
+    }, { reload: 'books' });
+    if (done) {
+      onToast(form.dbId ? `Buku “${form.title}” diperbarui di database` : `Buku “${form.title}” ditambahkan dan terposting`);
+      setBookForm(null);
+    }
+  }
+
+  async function importCsv(file) {
+    const text = await file.text();
+    const rows = text.split('\n').map((r) => r.trim()).filter(Boolean)
+      .map((r) => r.split(',').map((x) => (x || '').trim()))
+      .filter(([title]) => title && title.toLowerCase() !== 'judul');
+    if (!rows.length) { onToast('Tidak ada baris buku yang bisa diimpor dari CSV itu.'); return; }
+    let ok = 0;
+    await act('import-csv', async () => {
+      for (const [title, author, category, price] of rows) {
+        // Satu per satu supaya kegagalan satu baris tidak menelan sisanya.
+        try {
+          await createBook({
+            title, author: author || '', category: category || 'Koleksi Umum',
+            shelf: 'Koleksi Baru', price: Number(price) || 0, status: 'posted',
+          });
+          ok += 1;
+        } catch (error) { console.error('[admin] impor CSV gagal:', title, error); }
+      }
+    }, { reload: 'books' });
+    onToast(ok === rows.length
+      ? `${ok} buku terimpor ke database`
+      : `${ok} dari ${rows.length} buku terimpor; sisanya gagal, periksa konsol.`);
+  }
+
+  function exportDbJson() {
+    const data = {
+      dieksporPada: new Date().toISOString(),
+      pengaturan: settings, pengguna: users, pinjaman: loans, pesanan: orders,
+      usulan: proposals, buku: books, kategori: categories,
+    };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ekspor-perpuskita-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onToast('Ekspor data database diunduh (hanya baca)');
+  }
 
   function onPhoto(e) {
     const file = e.target.files?.[0];
@@ -241,51 +395,40 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
     reader.onload = async () => {
       try {
         await updateProfile({ photo: reader.result });
-        onToast('Foto profil admin diperbarui 📸');
+        onToast('Foto profil admin diperbarui');
       } catch (error) { onToast(error.message); }
     };
     reader.readAsDataURL(file);
   }
 
-  function submitBook(e) {
-    e.preventDefault();
-    const status = e.nativeEvent.submitter?.value || 'posted';
-    const data = {
-      title: bookForm.title.trim(),
-      authors: [bookForm.author.trim()],
-      category: bookForm.category,
-      shelf: bookForm.category,
-      free: bookForm.free,
-      price: bookForm.free ? 0 : Number(bookForm.price) || 0,
-      cover: bookForm.cover || bookForm.coverData || null,
-      status,
-    };
-    if (bookForm.id) {
-      saveBooks(
-        books.map((b) => (b.id === bookForm.id ? { ...b, ...data } : b)),
-        `Mengedit buku “${data.title}”`,
-      );
-      onToast(`Buku “${data.title}” diperbarui ✓`);
-    } else {
-      saveBooks(
-        [{ id: `book-${Date.now()}`, ...data }, ...books],
-        `Menambah buku “${data.title}”`,
-      );
-      onToast(`Buku “${data.title}” ditambahkan`);
+  const actionIsNumber = ['price', 'modprice', 'discount'].includes(actionModal?.type);
+  const actionValueValid = !actionModal
+    || (String(actionModal.value).trim() !== '' && (actionIsNumber
+      ? Number.isFinite(Number(actionModal.value)) && Number(actionModal.value) >= 0
+        && (actionModal.type !== 'discount' || Number(actionModal.value) <= 90)
+      : true));
+
+  async function submitActionModal() {
+    const { type, book, value, shelf } = actionModal;
+    if (type === 'modprice') {
+      const final = Math.max(0, Number(value) || 0);
+      const done = await act(`mod-${book.dbId}`,
+        () => moderateBook(book, 'posted', { price: final, shelf: shelf || book.shelf || 'Koleksi Baru' }),
+        { reload: 'books' });
+      if (done) onToast(`“${book.title}” disetujui, harga final ${formatRupiah(final)}, terposting ke publik`);
+    } else if (type === 'price') {
+      await saveOverride(book.id, { price: Math.max(0, Number(value) || 0) }, 'Harga katalog disimpan ke database');
+    } else if (type === 'discount') {
+      await saveOverride(book.id, { discount: Math.min(90, Math.max(0, Number(value) || 0)) }, 'Diskon disimpan ke database');
+    } else if (type === 'title') {
+      await saveOverride(book.id, { title_override: value.trim() }, 'Judul katalog disimpan ke database');
     }
-    setBookForm(null);
+    setActionModal(null);
   }
 
-  const match = (text) => text.toLowerCase().includes(query.toLowerCase());
-  const shownBooks = books.filter((b,i,a)=>a.findIndex((x)=>x.title===b.title && (x.owner||'')===(b.owner||''))===i).filter((b) => match(`${b.title} ${b.authors?.join(' ')}`));
-  const shownUsers = users.filter((u) => match(`${u.name} ${u.email}`));
-  const shownOrders = orders.filter((o) => match(`${o.buyer} ${o.email} ${o.status}`));
-  const shownLoans = loans.filter((l) => match((l.books || []).map((b) => b.title).join(' ') || l.title || ''));
-
-  const notifications = showNotif ? [] : rawNotifications;
   const MENU = [
     ['overview', 'Ringkasan'],
-    ['loans', `Daftar Pinjam Buku`],
+    ['loans', 'Daftar Pinjam Buku'],
     ['books', 'Kelola Buku'],
     ['orders', 'Pesanan & Pendapatan'],
     ['proposals', `Usulan Buku${pendingProposals ? ` (${pendingProposals})` : ''}`],
@@ -310,7 +453,7 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
           {user.photo ? (
             <img loading="lazy" src={user.photo} alt="Foto profil admin" />
           ) : (
-            <span className="admin-avatar-fallback">🛡️</span>
+            <span className="admin-avatar-fallback">{(user.name || 'A').slice(0, 1).toUpperCase()}</span>
           )}
           <div>
             <strong>{user.name}</strong>
@@ -318,60 +461,86 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
             <small className="admin-role">ADMIN</small>
           </div>
         </div>
-        <button
-          type="button"
-          className="admin-notif-btn"
-          onClick={() => navigateSection('notifications')}
-        >
-          Notifikasi{notifications.length ? ` (${notifications.length})` : ''}
+        <button type="button" className="admin-notif-btn" onClick={() => navigateSection('notifications')}>
+          Notifikasi{unreadNotif ? ` (${unreadNotif})` : ''}
         </button>
         <button ref={menuToggle} type="button" className="admin-menu-toggle btn btn-ghost"
           aria-expanded={menuOpen} aria-controls="admin-navigation"
           onClick={() => setMenuOpen((open) => !open)}>Menu Admin</button>
         <div id="admin-navigation" className={`admin-navigation ${menuOpen ? 'is-open' : ''}`}>
-        <nav className="admin-menu" aria-label="Menu admin">
-          {MENU.map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              className={section === key ? 'admin-menu-active' : ''}
-              aria-current={section === key ? 'page' : undefined}
-              onClick={() => navigateSection(key)}
-            >
-              {label}
-            </button>
-          ))}
-        </nav>
-        <div className="admin-sidebar-foot">
-          <button type="button" onClick={() => onNavigate('home')}>Jelajahi Beranda</button>
-          <button
-            type="button"
-            onClick={() => {
+          <nav className="admin-menu" aria-label="Menu admin">
+            {MENU.map(([key, label]) => (
+              <button key={key} type="button"
+                className={section === key ? 'admin-menu-active' : ''}
+                aria-current={section === key ? 'page' : undefined}
+                onClick={() => navigateSection(key)}>
+                {label}
+              </button>
+            ))}
+          </nav>
+          <div className="admin-sidebar-foot">
+            <button type="button" onClick={() => onNavigate('home')}>Jelajahi Beranda</button>
+            <button type="button" onClick={() => {
               logout();
-              onToast('Admin sudah keluar. Sampai jumpa 👋');
+              onToast('Admin sudah keluar. Sampai jumpa');
               onNavigate('home');
-            }}
-          >
-            ➜ Keluar
-          </button>
-        </div>
+            }}>Keluar</button>
+          </div>
         </div>
       </aside>
 
-      <main className="admin-main" ref={mainPanel} tabIndex={-1}>{section==='notifications'&&<h1>Notifikasi</h1>}
+      <main className="admin-main" ref={mainPanel} tabIndex={-1}>
+        {section === 'notifications' && <h1>Notifikasi</h1>}
         {section !== 'overview' && section !== 'profile' && section !== 'settings' && (
-          <input
-            className="admin-search"
-            placeholder="⌕ Cari di daftar ini…"
-            aria-label="Cari di daftar ini"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
+          <input className="admin-search" placeholder="Cari di daftar ini…"
+            aria-label="Cari di daftar ini" value={query}
+            onChange={(e) => { setQuery(e.target.value); setCatPage(0); setModPage(0); }} />
         )}
-        {section === 'notifications' && (<section><button type="button" className="btn btn-ghost" style={{margin:'0 0 1rem'}} onClick={async()=>{setShowNotif(true); const {supabase}=await import('../services/supabase.js'); if(supabase) await supabase.from('notifications').delete().eq('user_id',user.id);}}>Hapus Semua Pesan</button><table className="admin-table notifications-table" style={{tableLayout:'fixed',width:'100%'}}><thead><tr><th>Pesan</th><th>Tanggal</th><th>Status</th><th>Timer</th></tr></thead><tbody>{notifications.length===0?<tr><td>Tidak ada notifikasi baru.</td><td>-</td><td>-</td><td>-</td></tr>:notifications.map((n,i)=><tr key={i}><td style={{textAlign:'left',verticalAlign:'middle'}}>{n}</td><td style={{textAlign:'center',verticalAlign:'middle'}}>{new Date().toLocaleDateString('id-ID')}</td><td style={{textAlign:'center',verticalAlign:'middle'}}>Baru</td><td style={{textAlign:'center',verticalAlign:'middle'}}>{new Date().toLocaleTimeString('id-ID')}</td></tr>)}</tbody></table></section>)}
+
+        {section === 'notifications' && (
+          <section>
+            {errorBox('notifications', 'Notifikasi')}
+            {loadingBox(notifications, 'notifikasi')}
+            <div className="admin-user-actions" style={{ margin: '0 0 1rem' }}>
+              <button type="button" className="btn btn-ghost" disabled={!!busy || !unreadNotif}
+                onClick={() => act('notif-read',
+                  () => markNotificationsRead((notifications || []).filter((n) => n.status !== 'read').map((n) => n.id)),
+                  { reload: 'notifications', success: 'Semua notifikasi ditandai dibaca' })}>
+                Tandai Semua Dibaca
+              </button>
+              <button type="button" className="btn btn-ghost" disabled={!!busy || !(notifications || []).length}
+                onClick={() => {
+                  if (!window.confirm('Hapus semua notifikasi?')) return;
+                  act('notif-del', deleteAllNotifications,
+                    { reload: 'notifications', success: 'Semua notifikasi dihapus dari database' });
+                }}>
+                Hapus Semua Pesan
+              </button>
+            </div>
+            <table className="admin-table notifications-table" style={{ tableLayout: 'fixed', width: '100%' }}>
+              <thead><tr><th>Pesan</th><th>Tanggal</th><th>Status</th><th>Waktu</th></tr></thead>
+              <tbody>
+                {(notifications || []).filter((n) => match(n.message || n.title || '')).length === 0
+                  ? <tr><td>{notifications === null ? 'Memuat…' : 'Tidak ada notifikasi.'}</td><td>-</td><td>-</td><td>-</td></tr>
+                  : (notifications || []).filter((n) => match(n.message || n.title || '')).map((n) => (
+                    <tr key={n.id}>
+                      <td style={{ textAlign: 'left', verticalAlign: 'middle' }}>{n.message || n.title || n.body || '-'}</td>
+                      <td style={{ textAlign: 'center', verticalAlign: 'middle' }}>{tanggal(n.created_at)}</td>
+                      <td style={{ textAlign: 'center', verticalAlign: 'middle' }}>{n.status === 'read' ? 'Dibaca' : 'Baru'}</td>
+                      <td style={{ textAlign: 'center', verticalAlign: 'middle' }}>{n.created_at ? new Date(n.created_at).toLocaleTimeString('id-ID') : '-'}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </section>
+        )}
+
         {section === 'overview' && (
           <>
             <h1>Ringkasan Perpustakaan</h1>
+            {errorBox('users', 'Data pengguna')}{errorBox('loans', 'Data pinjaman')}
+            {errorBox('orders', 'Data pesanan')}{errorBox('proposals', 'Data usulan')}
+            {errorBox('books', 'Data buku')}
             <section className="admin-stats">
               {stats.map(([label, value]) => (
                 <article key={label} className="admin-stat-card">
@@ -380,16 +549,21 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
                 </article>
               ))}
             </section>
+            {catalog === null && (
+              <p className="admin-sub" role="status">Katalog Open Library masih dimuat; total katalog belum ditampilkan.</p>
+            )}
+            {catalogError && <p className="admin-sub" role="alert">{catalogError}</p>}
             {overdueLoans.length > 0 && (
               <>
-                <h2 className="admin-overdue-title">⚠ Lewat Tenggat ({overdueLoans.length})</h2>
+                <h2 className="admin-overdue-title">Lewat Tenggat ({overdueLoans.length})</h2>
                 <ul className="admin-list admin-overdue-list">
                   {overdueLoans.map((l) => (
                     <li key={l.id}>
-                      <span>{(l.books || []).map((b) => b.title).join(', ') || l.title}</span>
+                      <span>{(l.books || []).map((b) => b.title).join(', ') || '-'}</span>
                       <small>
-                        tenggat {new Date(l.dueDate).toLocaleDateString('id-ID')}
-                        {loanFine(l) > 0 ? ` · denda ${formatRupiah(loanFine(l))}` : ''}
+                        {l.nama || '-'} · tenggat {tanggal(l.tanggalKembali)}
+                        {loanFineAmount(l, settings.finePerDay) > 0
+                          ? ` · denda ${formatRupiah(loanFineAmount(l, settings.finePerDay))}` : ''}
                       </small>
                     </li>
                   ))}
@@ -397,369 +571,616 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
               </>
             )}
             <h2>Pinjaman Terbaru</h2>
-            {loans.length === 0 ? (
-              <p className="admin-sub">Belum ada pinjaman.</p>
-            ) : (
-              <div style={{overflowX:'auto'}}><table className="admin-table recent-loans-table" style={{width:'100%',tableLayout:'fixed'}}><colgroup><col style={{width:'48px'}} /><col style={{width:'40%'}} /><col style={{width:'20%'}} /><col style={{width:'20%'}} /><col /></colgroup><thead><tr><th>No</th><th>Judul Buku</th><th>Peminjam</th><th>Tanggal Kembali</th><th>Status</th></tr></thead><tbody>{loans.slice(-5).reverse().map((l,i)=>(<tr key={i}><td style={{textAlign:'center'}}>{i+1}</td><td>{(l.books||[]).map((b)=>b.title).join(', ')||l.title||'-'}</td><td style={{textAlign:'center'}}>{l.nama||l.name||'-'}</td><td>{l.tanggalKembali?new Date(l.tanggalKembali).toLocaleDateString('id-ID'):'-'}</td><td>{l.returned?'Sudah kembali':'Sedang dipinjam'}</td></tr>))}</tbody></table></div>
-            )}
+            {loans === null ? <p className="admin-sub" role="status">Memuat pinjaman dari database…</p>
+              : loans.length === 0 ? <p className="admin-sub">Belum ada pinjaman.</p> : (
+                <div style={{ overflowX: 'auto' }}>
+                  <table className="admin-table recent-loans-table" style={{ width: '100%', tableLayout: 'fixed' }}>
+                    <colgroup><col style={{ width: '48px' }} /><col style={{ width: '40%' }} /><col style={{ width: '20%' }} /><col style={{ width: '20%' }} /><col /></colgroup>
+                    <thead><tr><th>No</th><th>Judul Buku</th><th>Peminjam</th><th>Tanggal Kembali</th><th>Status</th></tr></thead>
+                    <tbody>
+                      {loans.slice(0, 5).map((l, i) => (
+                        <tr key={l.id}>
+                          <td style={{ textAlign: 'center' }}>{i + 1}</td>
+                          <td>{(l.books || []).map((b) => b.title).join(', ') || '-'}</td>
+                          <td style={{ textAlign: 'center' }}>{l.nama || '-'}</td>
+                          <td>{tanggal(l.tanggalKembali)}</td>
+                          <td>{loanStatus(l)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
           </>
         )}
-
 
         {section === 'loans' && (
           <>
             <h1>Daftar Pinjam Buku</h1>
-            <button type="button" className="btn btn-ghost admin-add-btn"
+            {errorBox('loans', 'Daftar pinjam')}
+            <button type="button" className="btn btn-ghost admin-add-btn" disabled={!loans}
               onClick={() => exportCsv('daftar-pinjaman.csv', [
-                ['Judul', 'Status', 'Tenggat', 'Denda'],
-                ...loans.map((l) => [l.title, l.returned ? 'Kembali' : 'Dipinjam', l.dueDate || '', loanFine(l)]),
-              ])}>
-              ↓ Ekspor CSV
-            </button>
+                ['Judul', 'Peminjam', 'NIM', 'Status', 'Tenggat', 'Denda'],
+                ...(loans || []).map((l) => [
+                  (l.books || []).map((b) => b.title).join('; '), l.nama, l.nim,
+                  loanStatus(l), l.tanggalKembali || '', loanFineAmount(l, settings.finePerDay),
+                ]),
+              ])}>Ekspor CSV</button>
             <button type="button" className="btn btn-ghost admin-add-btn" onClick={() => window.print()}>
-              ⎙ Cetak Laporan
+              Cetak Laporan
             </button>
-            {borrowQueue.length > 0 && (
-              <>
-                <h2>Antrean Daftar Pinjam Pengguna ({borrowQueue.length})</h2>
-                <ul className="admin-list">
-                  {borrowQueue.map((b) => (
-                    <li key={b.id}><span>{b.title} <small>· menunggu diproses</small></span></li>
-                  ))}
-                </ul>
-              </>
-            )}
-            {shownLoans.length === 0 ? (
-              <><div style={{overflowX:'auto'}}><table className="admin-table admin-loans-table" style={{width:'100%'}}><thead><tr><th>No</th><th>Judul Buku</th><th>Peminjam</th><th>Tenggat</th><th>Status</th><th>Aksi</th></tr></thead></table></div><p className="admin-sub">Belum ada pinjaman aktif.</p></>
-            ) : (
-              <div style={{overflowX:'auto'}}><table className="admin-table admin-loans-table" style={{width:'100%',tableLayout:'fixed'}}><colgroup><col style={{width:'48px'}} /><col style={{width:'34%'}} /><col style={{width:'18%'}} /><col style={{width:'16%'}} /><col style={{width:'14%'}} /><col /></colgroup><thead><tr><th>No</th><th>Judul Buku</th><th>Peminjam</th><th>Tenggat</th><th>Status</th><th>Aksi</th></tr></thead><tbody>{shownLoans.map((l,i)=>{const fine=loanFine(l);return (<tr key={l.id}><td style={{textAlign:'center'}}>{i+1}</td><td style={{textAlign:'center'}}>{(l.books||[]).map((b)=>b.title).join(', ')||l.title}{fine>0?` · denda ${formatRupiah(fine)}`:''}</td><td style={{textAlign:'center'}}>{l.nama||l.name||'-'}</td><td style={{textAlign:'center'}}>{l.dueDate?new Date(l.dueDate).toLocaleDateString('id-ID'):'-'}</td><td style={{textAlign:'center'}}>{l.returned?'Sudah kembali':'Sedang dipinjam'}</td><td>{!l.returned && (<span className="admin-user-actions" style={{justifyContent:'center'}}><button type="button" className="btn btn-ghost" onClick={()=>{extendLoan(l.id);onToast('Pinjaman diperpanjang 7 hari');}}>Perpanjang</button><button type="button" className="btn btn-primary" onClick={()=>{returnLoan(l.id);logActivity(user.name,`Menandai kembali ${l.title}`);onToast('Buku ditandai sudah kembali');}}>Sudah Kembali</button></span>)}</td></tr>);})}</tbody></table></div>
-            )}
+            {loans === null ? <p className="admin-sub" role="status">Memuat daftar pinjam dari database…</p>
+              : shownLoans.length === 0 ? <p className="admin-sub">Belum ada pinjaman yang cocok.</p> : (
+                <div style={{ overflowX: 'auto' }}>
+                  <table className="admin-table admin-loans-table" style={{ width: '100%', tableLayout: 'fixed' }}>
+                    <colgroup><col style={{ width: '48px' }} /><col style={{ width: '32%' }} /><col style={{ width: '18%' }} /><col style={{ width: '14%' }} /><col style={{ width: '12%' }} /><col /></colgroup>
+                    <thead><tr><th>No</th><th>Judul Buku</th><th>Peminjam</th><th>Tenggat</th><th>Status</th><th>Aksi</th></tr></thead>
+                    <tbody>
+                      {shownLoans.map((l, i) => {
+                        const fine = loanFineAmount(l, settings.finePerDay);
+                        return (
+                          <tr key={l.id}>
+                            <td style={{ textAlign: 'center' }}>{i + 1}</td>
+                            <td style={{ textAlign: 'center' }}>
+                              {(l.books || []).map((b) => b.title).join(', ') || '-'}
+                              {fine > 0 ? ` · denda ${formatRupiah(fine)}` : ''}
+                              {l.fineStatus === 'menunggu_verifikasi' ? ' · denda menunggu verifikasi' : ''}
+                              {l.dendaDibayar ? ' · denda lunas' : ''}
+                            </td>
+                            <td style={{ textAlign: 'center' }}>{l.nama || '-'}{l.nim ? ` (${l.nim})` : ''}</td>
+                            <td style={{ textAlign: 'center' }}>{tanggal(l.tanggalKembali)}</td>
+                            <td style={{ textAlign: 'center' }}>{loanStatus(l)}</td>
+                            <td>
+                              <span className="admin-user-actions" style={{ justifyContent: 'center' }}>
+                                {l.fineStatus === 'menunggu_verifikasi' && (
+                                  <button type="button" className="btn btn-primary" disabled={!!busy}
+                                    onClick={() => act(`fine-${l.id}`, () => verifyFineDb(l),
+                                      { reload: 'loans', success: 'Pembayaran denda terverifikasi di database' })}>
+                                    Verifikasi Denda
+                                  </button>
+                                )}
+                                {!l.returned && (
+                                  <>
+                                    <button type="button" className="btn btn-ghost" disabled={!!busy}
+                                      onClick={() => act(`ext-${l.id}`, () => extendLoanDb(l, settings.loanDays),
+                                        { reload: 'loans', success: `Pinjaman diperpanjang ${settings.loanDays} hari` })}>
+                                      Perpanjang
+                                    </button>
+                                    <button type="button" className="btn btn-primary" disabled={!!busy}
+                                      onClick={() => {
+                                        if (!window.confirm('Tandai pinjaman ini sudah kembali?')) return;
+                                        act(`ret-${l.id}`, () => returnLoanDb(l.id),
+                                          { reload: 'loans', success: 'Buku ditandai sudah kembali di database' });
+                                      }}>
+                                      Sudah Kembali
+                                    </button>
+                                  </>
+                                )}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
           </>
         )}
 
         {section === 'books' && (
           <>
             <h1>Kelola Buku</h1>
-            {(
-              <button
-                type="button"
-                className="btn btn-primary admin-add-btn"
-                onClick={() => setBookForm({ title: '', author: '', category: 'Koleksi Umum', free: true, price: 50000, cover: null })}
-              >
-                + Tambah Buku Baru
-              </button>
-            )}
-            <div className="admin-user-actions" style={{ marginBottom: '0.6rem' }}>
-              <button type="button" className="btn btn-ghost" disabled={catPage===0} onClick={() => setCatPage(catPage-1)}>← Sebelumnya</button>
-              <span>Halaman {catPage+1} dari {Math.max(1, Math.ceil(catalog.length/10))}</span>
-              <button type="button" className="btn btn-ghost" disabled={(catPage+1)*10>=catalog.length} onClick={() => setCatPage(catPage+1)}>Berikutnya →</button>
-            </div>
-            <h2>Produk</h2>
-            <div style={{ overflowX: 'auto' }}>
-            <table className="admin-table">
-              <thead><tr><th>No</th><th>Judul Buku</th><th>Penulis</th><th>Rak</th><th>Sampul</th><th>Aksi</th></tr></thead>
-              <tbody>
-              {catalog.filter((b) => !(overrides[b.id]||{}).deleted).filter((b) => match(`${b.title} ${(b.authors||[]).join(' ')}`)).slice(catPage*10, catPage*10+10).map((b, i) => {
-                const ov = overrides[b.id] || {};
-                return (
-                  <tr key={b.id}>
-                    <td>{catPage*10 + i + 1}</td>
-                    <td>{ov.title || b.title}<small> · {ov.hidden ? 'DRAFT' : 'TERPOSTING'}{` · ${formatRupiah(ov.price ?? bookPrice(b))}`}{ov.discount ? ` · -${ov.discount}%` : ''}</small></td>
-                    <td>{(b.authors||[]).join(', ') || '-'}</td>
-                    <td><select aria-label="Pindah Rak" value={ov.shelf || b.category || 'Koleksi Umum'} onChange={(e) => saveOverride(b.id, { shelf: e.target.value })}>{['Pemrograman','Sains','Sejarah','Fiksi','Sastra','Koleksi Umum'].map((r) => <option key={r} value={r}>{r}</option>)}</select></td>
-                    <td style={{textAlign:'center',verticalAlign:'middle'}}>{b.coverId ? <img style={{display:'block',margin:'0 auto',borderRadius:'4px'}} loading="lazy" width="36" src={`https://covers.openlibrary.org/b/id/${b.coverId}-S.jpg`} alt="" /> : '-'}</td>
-                    <td>
-                      <span className="admin-user-actions">
-                        <button type="button" className="btn btn-ghost" title="Atur Harga" aria-label="Atur Harga" onClick={() => setActionModal({ type:'price', book:b, value:String(ov.price ?? bookPrice(b)) })}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v10M15 9.5c-.6-1-1.7-1.5-3-1.5-1.7 0-3 .9-3 2.2 0 3 6 1.6 6 4.1 0 1.3-1.3 2.2-3 2.2-1.3 0-2.4-.5-3-1.5"/></svg></button>
-                        <button type="button" className="btn btn-ghost" title="Pasang Diskon" aria-label="Pasang Diskon" onClick={() => setActionModal({ type:'discount', book:b, value:String(ov.discount || 0) })}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20 12l-8 8-9-9V4h7l10 8z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg></button>
-                        <label className="btn btn-ghost" title="Upload File Buku (PDF/lainnya)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 2h8l5 5v15H6z"/><path d="M14 2v5h5"/></svg><input type="file" hidden accept=".pdf,.epub,.mobi,.txt" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadCatalogFile(b, f, 'file'); }} /></label>
-                        <label className="btn btn-ghost" title="Upload Sampul"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg><input type="file" hidden accept="image/*" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadCatalogFile(b, f, 'cover'); }} /></label>
-                        {ov.hidden
-                          ? <button type="button" className="btn btn-primary" title="Posting" aria-label="Posting" onClick={() => saveOverride(b.id, { hidden: false })}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
-                          : <button type="button" className="btn btn-ghost" title="Draft" aria-label="Draft" onClick={() => saveOverride(b.id, { hidden: true })}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/></svg></button>}
-                        <button type="button" className="btn btn-ghost" title="Edit Judul" aria-label="Edit" onClick={() => setActionModal({ type:'title', book:b, value:ov.title || b.title })}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M17 3l4 4L8 20l-5 1 1-5z"/></svg></button>
-                        <button type="button" className="btn btn-ghost" title="Hapus Buku" aria-label="Hapus" onClick={() => setActionModal({ type:'delete', book:b, value:'' })}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/></svg></button>
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
-              </tbody>
-            </table>
-            </div>
-            {bookForm && (<AppDialog label="Tambah Buku Baru" onClose={() => setBookForm(null)}><form className="admin-form modal-card" onSubmit={submitBook}><h2>Tambah Buku Baru</h2>
-                <label>Judul buku
-                  <input required value={bookForm.title}
-                    onChange={(e) => setBookForm({ ...bookForm, title: e.target.value })} />
-                </label>
-                <label>Penulis
-                  <input required value={bookForm.author}
-                    onChange={(e) => setBookForm({ ...bookForm, author: e.target.value })} />
-                </label>
-                <label>Kategori
-                  <select value={bookForm.category}
-                    onChange={(e) => setBookForm({ ...bookForm, category: e.target.value })}>
-                    {categories.map((c) => <option key={c}>{c}</option>)}
-                  </select>
-                </label>
-                <label>Jenis
-                  <select value={bookForm.free ? 'gratis' : 'berbayar'}
-                    onChange={(e) => setBookForm({ ...bookForm, free: e.target.value === 'gratis' })}>
-                    <option value="gratis">Gratis dibaca</option>
-                    <option value="berbayar">Rp E-book berbayar</option>
-                  </select>
-                </label>
-                {!bookForm.free && (
-                  <label>Harga (Rp)
-                    <input type="number" min="0" step="1000" value={bookForm.price}
-                      onChange={(e) => setBookForm({ ...bookForm, price: e.target.value })} />
-                  </label>
-                )}
-                <label>Sampul (opsional)
-                  <input type="file" accept="image/*"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
-                      const reader = new FileReader();
-                      reader.onload = () => setBookForm((f) => ({ ...f, cover: reader.result }));
-                      reader.readAsDataURL(file);
-                    }} />
-                </label>
-                <div className="admin-user-actions">
-                  <button type="submit" value="draft" className="btn btn-ghost">
-                    Simpan Draft
-                  </button>
-                  <button type="submit" value="posted" className="btn btn-primary">
-                    Posting ke Publik
-                  </button>
-                  <button type="button" className="btn btn-ghost" onClick={() => setBookForm(null)}>
-                    Batal
-                  </button>
+            {errorBox('books', 'Data buku')}{errorBox('overrides', 'Penyesuaian katalog')}
+            {errorBox('categories', 'Kategori')}
+            <button type="button" className="btn btn-primary admin-add-btn"
+              onClick={() => setBookForm({
+                title: '', author: '', category: categoryNames[0] || 'Koleksi Umum',
+                shelf: 'Koleksi Baru',
+                free: true, price: 50000, coverFile: null, pdfFile: null,
+              })}>
+              + Tambah Buku Baru
+            </button>
+
+            <h2>Upload &amp; Moderasi Buku</h2>
+            {books === null ? <p className="admin-sub" role="status">Memuat buku database…</p>
+              : shownDbBooks.length === 0 ? <p className="admin-sub">Belum ada buku database yang cocok.</p> : (
+                <>
+                  <div className="admin-user-actions" style={{ marginBottom: '0.6rem' }}>
+                    <button type="button" className="btn btn-ghost" disabled={modPage === 0}
+                      onClick={() => setModPage(modPage - 1)}>← Sebelumnya</button>
+                    <span>Halaman {modPage + 1} dari {Math.max(1, Math.ceil(shownDbBooks.length / 10))}</span>
+                    <button type="button" className="btn btn-ghost"
+                      disabled={(modPage + 1) * 10 >= shownDbBooks.length}
+                      onClick={() => setModPage(modPage + 1)}>Berikutnya →</button>
+                  </div>
+                  <div style={{ overflowX: 'auto' }}>
+                    <table className="admin-table moderation-table">
+                      <thead><tr><th>No</th><th>Judul Buku</th><th>Penulis</th><th>Rak</th><th>Sampul</th><th>Harga</th><th>Status</th><th>Aksi</th></tr></thead>
+                      <tbody>
+                        {shownDbBooks.slice(modPage * 10, modPage * 10 + 10).map((b, idx) => (
+                          <tr key={b.id}>
+                            <td style={{ textAlign: 'center' }}>{modPage * 10 + idx + 1}</td>
+                            <td>{b.title}</td>
+                            <td>{b.author || (b.authors || []).join(', ') || '-'}</td>
+                            <td>{b.shelf || b.category || '-'}</td>
+                            <td style={{ textAlign: 'center' }}>
+                              {b.coverUrl
+                                ? <img loading="lazy" width="36" style={{ display: 'block', margin: '0 auto', borderRadius: '4px' }} src={b.coverUrl} alt="" />
+                                : '-'}
+                            </td>
+                            <td style={{ textAlign: 'center' }}>
+                              {b.status === 'menunggu' || b.status === 'proses'
+                                ? `diajukan ${formatRupiah(b.proposedPrice ?? b.price ?? 0)}`
+                                : effectivePrice(b) === 0 ? 'Gratis' : formatRupiah(effectivePrice(b))}
+                            </td>
+                            <td style={{ textAlign: 'center' }}>{(b.status || 'menunggu').toUpperCase()}</td>
+                            <td>
+                              <span className="admin-user-actions">
+                                {(b.status === 'menunggu' || b.status === 'proses') && (
+                                  <>
+                                    <button type="button" className="btn btn-ghost" title="Proses" aria-label="Proses"
+                                      disabled={!!busy || b.status === 'proses'}
+                                      onClick={() => act(`mod-${b.dbId}`, () => moderateBook(b, 'proses'),
+                                        { reload: 'books', success: `“${b.title}” ditandai sedang diproses` })}>
+                                      {ICONS.proses}
+                                    </button>
+                                    <button type="button" className="btn btn-primary" title="Setujui (harga final + rak)"
+                                      aria-label="Setujui" disabled={!!busy}
+                                      onClick={() => setActionModal({
+                                        type: 'modprice', book: b,
+                                        value: String(b.proposedPrice ?? b.price ?? 0),
+                                        shelf: b.shelf || 'Koleksi Baru',
+                                      })}>
+                                      {ICONS.setujui}
+                                    </button>
+                                    <button type="button" className="btn btn-ghost" title="Tolak" aria-label="Tolak"
+                                      disabled={!!busy}
+                                      onClick={() => act(`mod-${b.dbId}`, () => moderateBook(b, 'ditolak'),
+                                        { reload: 'books', success: `“${b.title}” ditolak` })}>
+                                      {ICONS.tolak}
+                                    </button>
+                                  </>
+                                )}
+                                <button type="button" className="btn btn-ghost" title="Edit Buku" aria-label="Edit Buku"
+                                  disabled={!!busy}
+                                  onClick={() => setBookForm({
+                                    dbId: b.dbId, title: b.title, author: b.author || '',
+                                    category: b.category || 'Koleksi Umum',
+                                    shelf: b.shelf || 'Koleksi Umum',
+                                    free: effectivePrice(b) === 0, price: b.price || 0,
+                                    coverPath: b.coverPath, pdfPath: b.pdfPath,
+                                    coverFile: null, pdfFile: null,
+                                  })}>
+                                  {ICONS.edit}
+                                </button>
+                                <button type="button" className="btn btn-ghost" title="Hapus" aria-label="Hapus"
+                                  disabled={!!busy}
+                                  onClick={() => {
+                                    if (!window.confirm(`Hapus buku “${b.title}” dari database?`)) return;
+                                    act(`del-${b.dbId}`, () => deleteBook(b.dbId),
+                                      { reload: 'books', success: `Buku “${b.title}” dihapus dari database` });
+                                  }}>
+                                  {ICONS.hapus}
+                                </button>
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+
+            <h2>Produk (Katalog Open Library)</h2>
+            {catalogError && <p className="admin-sub" role="alert">{catalogError}</p>}
+            {catalog === null ? <p className="admin-sub" role="status">Memuat katalog Open Library…</p> : (
+              <>
+                <div className="admin-user-actions" style={{ marginBottom: '0.6rem' }}>
+                  <button type="button" className="btn btn-ghost" disabled={catPage === 0}
+                    onClick={() => setCatPage(catPage - 1)}>← Sebelumnya</button>
+                  <span>Halaman {catPage + 1} dari {Math.max(1, Math.ceil(shownCatalog.length / 10))}</span>
+                  <button type="button" className="btn btn-ghost"
+                    disabled={(catPage + 1) * 10 >= shownCatalog.length}
+                    onClick={() => setCatPage(catPage + 1)}>Berikutnya →</button>
                 </div>
-              </form></AppDialog>
+                <div style={{ overflowX: 'auto' }}>
+                  <table className="admin-table">
+                    <thead><tr><th>No</th><th>Judul Buku</th><th>Penulis</th><th>Rak</th><th>Sampul</th><th>Aksi</th></tr></thead>
+                    <tbody>
+                      {shownCatalog.slice(catPage * 10, catPage * 10 + 10).map((b, i) => {
+                        const ov = overrides[b.id] || {};
+                        const cover = (ov.cover_url && overrideCovers[ov.cover_url])
+                          || (b.coverId ? `https://covers.openlibrary.org/b/id/${b.coverId}-S.jpg` : null);
+                        return (
+                          <tr key={`${b.id}-${b.category}`}>
+                            <td>{catPage * 10 + i + 1}</td>
+                            <td>
+                              {ov.title_override || b.title}
+                              <small> · {ov.hidden ? 'TERSEMBUNYI' : 'TERPOSTING'}
+                                {` · ${effectivePrice(b, ov) === 0 ? 'Gratis' : formatRupiah(effectivePrice(b, ov))}`}
+                                {ov.discount ? ` · -${ov.discount}%` : ''}
+                                {ov.pdf_url ? ' · ada file' : ''}</small>
+                            </td>
+                            <td>{(b.authors || []).join(', ') || '-'}</td>
+                            <td>
+                              {/* catalog_overrides tidak punya kolom rak:
+                                  rak katalog Open Library mengikuti kategori. */}
+                              {b.category || 'Koleksi Umum'}
+                            </td>
+                            <td style={{ textAlign: 'center', verticalAlign: 'middle' }}>
+                              {cover
+                                ? <img style={{ display: 'block', margin: '0 auto', borderRadius: '4px' }} loading="lazy" width="36" src={cover} alt="" />
+                                : '-'}
+                            </td>
+                            <td>
+                              <span className="admin-user-actions">
+                                <button type="button" className="btn btn-ghost" title="Atur Harga" aria-label="Atur Harga"
+                                  onClick={() => setActionModal({ type: 'price', book: b, value: String(ov.price ?? effectivePrice(b, ov)) })}>
+                                  {ICONS.harga}
+                                </button>
+                                <button type="button" className="btn btn-ghost" title="Pasang Diskon" aria-label="Pasang Diskon"
+                                  onClick={() => setActionModal({ type: 'discount', book: b, value: String(ov.discount || 0) })}>
+                                  {ICONS.diskon}
+                                </button>
+                                <label className="btn btn-ghost" title="Upload File Buku (PDF/lainnya)">
+                                  {ICONS.file}
+                                  <input type="file" hidden accept=".pdf,.epub,.mobi,.txt"
+                                    onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadCatalogFile(b, f, 'file'); e.target.value = ''; }} />
+                                </label>
+                                <label className="btn btn-ghost" title="Upload Sampul">
+                                  {ICONS.sampul}
+                                  <input type="file" hidden accept="image/*"
+                                    onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadCatalogFile(b, f, 'cover'); e.target.value = ''; }} />
+                                </label>
+                                {ov.hidden
+                                  ? (
+                                    <button type="button" className="btn btn-primary" title="Tampilkan" aria-label="Tampilkan"
+                                      disabled={!!busy}
+                                      onClick={() => saveOverride(b.id, { hidden: false }, 'Buku katalog ditampilkan lagi')}>
+                                      {ICONS.posting}
+                                    </button>
+                                  ) : (
+                                    <button type="button" className="btn btn-ghost" title="Sembunyikan" aria-label="Sembunyikan"
+                                      disabled={!!busy}
+                                      onClick={() => saveOverride(b.id, { hidden: true }, 'Buku katalog disembunyikan dari Produk')}>
+                                      {ICONS.draft}
+                                    </button>
+                                  )}
+                                <button type="button" className="btn btn-ghost" title="Edit Judul" aria-label="Edit Judul"
+                                  onClick={() => setActionModal({ type: 'title', book: b, value: ov.title_override || b.title })}>
+                                  {ICONS.edit}
+                                </button>
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
-            {shownBooks.length > 0 && (<><h2>Upload & Moderasi Buku</h2><div className="admin-user-actions" style={{marginBottom:'0.6rem'}}><button type="button" className="btn btn-ghost" disabled={modPage===0} onClick={()=>setModPage(modPage-1)}>← Sebelumnya</button><span>Halaman {modPage+1} dari {Math.max(1,Math.ceil(shownBooks.length/10))}</span><button type="button" className="btn btn-ghost" disabled={(modPage+1)*10>=shownBooks.length} onClick={()=>setModPage(modPage+1)}>Berikutnya →</button></div>
-              <table className="admin-table moderation-table"><thead><tr><th>No</th><th>Judul Buku</th><th>Penulis</th><th>Rak</th><th>Sampul</th><th>Harga</th><th>Status</th><th>Aksi</th></tr></thead><tbody>
-                {shownBooks.slice(modPage*10,modPage*10+10).map((b, idx) => (
-                  <tr key={b.id}><td style={{textAlign:'center'}}>{modPage*10+idx+1}</td><td>
-                      {b.cover && <img loading="lazy" className="admin-user-photo" src={b.cover} alt="" />}{' '}
-                      {b.title}
-                    </td><td>{b.authors?.join(', ') || '-'}</td><td>
-                          <select aria-label="Pilih rak tujuan"
-                            value={b.shelf || b.category || 'Koleksi Umum'}
-                            onChange={(e) => saveBooks(
-                              books.map((x) => x.id === b.id
-                                ? { ...x, shelf: e.target.value, category: e.target.value } : x),
-                              `Memilih rak ${e.target.value} untuk “${b.title}”`)}>
-                            {['Koleksi Baru','Pemrograman','Sains','Sejarah','Fiksi','Koleksi Umum','Sastra']
-                              .map((r) => <option key={r} value={r}>{r}</option>)}
-                          </select></td><td style={{textAlign:'center'}}>{(b.cover||b.coverData)?<img loading="lazy" width="36" style={{display:'block',margin:'0 auto',borderRadius:'4px'}} src={b.cover||b.coverData} alt=""/>:'-'}</td><td style={{textAlign:'center'}}>{b.free?'Gratis':formatRupiah(b.proposedPrice||b.price||0)}</td><td style={{textAlign:'center'}}>{(b.status||'posted').toUpperCase()}</td><td><span className="admin-user-actions">
-                      {true && (
-                        <>
-                          <button type="button" className="btn btn-ghost"
-                            onClick={() => {
-                              saveBooks(books.map((x) => x.id === b.id ? { ...x, status: 'proses' } : x),
-                                `Memproses upload “${b.title}”`);
-                              onToast(`“${b.title}” ditandai sedang diproses — user dapat notifikasi ◷`);
-                            }}>
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/></svg>
-                          </button>
-                          <button type="button" className="btn btn-ghost"
-                            onClick={() => setActionModal({ type:'modprice', book:b, value:String(b.proposedPrice || b.price || 0) })}>
-                            <span style={{fontWeight:800}}>Rp</span>
-                          </button>
-                          <button type="button" className="btn btn-primary"
-                            onClick={() => {
-                              saveBooks(books.map((x) => x.id === b.id ? { ...x, status: 'posted' } : x),
-                                `Menyetujui & memposting “${b.title}”`);
-                              onToast(`“${b.title}” disetujui dan terposting ke publik ↑`);
-                            }}>
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 12l5 5L20 6"/></svg>
-                          </button>
-                          <button type="button" className="btn btn-ghost"
-                            onClick={() => {
-                              saveBooks(books.map((x) => x.id === b.id ? { ...x, status: 'ditolak' } : x),
-                                `Menolak upload “${b.title}”`);
-                              onToast(`“${b.title}” ditolak — user dapat notifikasi`);
-                            }}>
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M5 5l14 14M19 5L5 19"/></svg>
-                          </button>
-                        </>
-                      )}
-                      <button type="button" className="btn btn-ghost" title="Hapus" aria-label="Hapus"
-                        onClick={() => {
-                          saveBooks(books.filter((x) => x.id !== b.id), `Menghapus buku “${b.title}”`);
-                          onToast(`Buku “${b.title}” dihapus`);
-                        }}>
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/></svg>
-                      </button>
-                    </span></td></tr>
-                ))}
-              </tbody></table></>
+
+            {bookForm && (
+              <AppDialog label={bookForm.dbId ? 'Edit Buku' : 'Tambah Buku Baru'} onClose={() => setBookForm(null)}>
+                <form className="admin-form modal-card" onSubmit={submitBook}>
+                  <h2>{bookForm.dbId ? 'Edit Buku' : 'Tambah Buku Baru'}</h2>
+                  <label>Judul buku
+                    <input required value={bookForm.title}
+                      onChange={(e) => setBookForm({ ...bookForm, title: e.target.value })} />
+                  </label>
+                  <label>Penulis
+                    <input required value={bookForm.author}
+                      onChange={(e) => setBookForm({ ...bookForm, author: e.target.value })} />
+                  </label>
+                  <label>Kategori
+                    <select value={bookForm.category}
+                      onChange={(e) => setBookForm({ ...bookForm, category: e.target.value })}>
+                      {[...new Set([...categoryNames, bookForm.category])].filter(Boolean)
+                        .map((c) => <option key={c} value={c}>{c}</option>)}
+                    </select>
+                  </label>
+                  <label>Rak
+                    <select value={bookForm.shelf || 'Koleksi Umum'}
+                      onChange={(e) => setBookForm({ ...bookForm, shelf: e.target.value })}>
+                      {[...new Set([...RAK, bookForm.shelf])].filter(Boolean)
+                        .map((r) => <option key={r} value={r}>{r}</option>)}
+                    </select>
+                  </label>
+                  <label>Jenis
+                    <select value={bookForm.free ? 'gratis' : 'berbayar'}
+                      onChange={(e) => setBookForm({ ...bookForm, free: e.target.value === 'gratis' })}>
+                      <option value="gratis">Gratis dibaca</option>
+                      <option value="berbayar">E-book berbayar</option>
+                    </select>
+                  </label>
+                  {!bookForm.free && (
+                    <label>Harga (Rp)
+                      <input type="number" min="0" step="1000" value={bookForm.price}
+                        onChange={(e) => setBookForm({ ...bookForm, price: e.target.value })} />
+                    </label>
+                  )}
+                  <label>Sampul (opsional, diunggah ke Storage)
+                    <input type="file" accept="image/*"
+                      onChange={(e) => setBookForm({ ...bookForm, coverFile: e.target.files?.[0] || null })} />
+                  </label>
+                  <label>File buku PDF (opsional, diunggah ke Storage)
+                    <input type="file" accept=".pdf,.epub,.mobi,.txt"
+                      onChange={(e) => setBookForm({ ...bookForm, pdfFile: e.target.files?.[0] || null })} />
+                  </label>
+                  <div className="admin-user-actions">
+                    <button type="submit" className="btn btn-primary" disabled={busy === 'book-form'}>
+                      {busy === 'book-form' ? 'Menyimpan…' : bookForm.dbId ? 'Simpan Perubahan' : 'Posting ke Publik'}
+                    </button>
+                    <button type="button" className="btn btn-ghost" onClick={() => setBookForm(null)}>Batal</button>
+                  </div>
+                </form>
+              </AppDialog>
             )}
           </>
         )}
 
         {section === 'orders' && (
           <>
-            <h1>Pesanan & Pendapatan</h1>
-            <p className="admin-sub">Total pendapatan: <strong>{formatRupiah(revenue)}</strong> dari {orders.length} pesanan.</p>
-            <button type="button" className="btn btn-ghost admin-add-btn"
+            <h1>Pesanan &amp; Pendapatan</h1>
+            {errorBox('orders', 'Pesanan')}
+            <p className="admin-sub">
+              Total pendapatan (pesanan selesai): <strong>{orders ? formatRupiah(revenue) : '…'}</strong>
+              {orders ? ` dari ${orders.length} pesanan (${pendingOrders} menunggu verifikasi).` : ''}
+            </p>
+            <button type="button" className="btn btn-ghost admin-add-btn" disabled={!orders}
               onClick={() => exportCsv('pesanan.csv', [
                 ['Nomor', 'Pembeli', 'Email', 'Buku', 'Total', 'Status', 'Waktu'],
-                ...orders.map((o) => [o.id, o.buyer, o.email, o.books.map((b) => b.title).join('; '), o.total, o.status, o.at]),
-              ])}>
-              ↓ Ekspor CSV
-            </button>
-            {shownOrders.length === 0 ? (
-              <p className="admin-sub">Belum ada pesanan yang cocok.</p>
-            ) : (
-              <ul className="admin-list">
-                {shownOrders.map((o) => (
-                  <li key={`${o.id}-${o.at}`}>
-                    <span>
-                      #{o.id} · {o.buyer} <small>· {o.email}</small>
-                      <small> · {o.books.map((b) => b.title).join(', ')}</small>
-                      <small> · {new Date(o.at).toLocaleString('id-ID')}</small>
-                    </span>
-                    <span className="admin-user-actions">
-                      <strong>{formatRupiah(o.total)}</strong>
-                      <select
-                        value={o.status}
-                        onChange={(e) => {
-                          saveOrders(
-                            orders.map((x) => (x.id === o.id && x.at === o.at ? { ...x, status: e.target.value } : x)),
-                            `Mengubah status pesanan #${o.id} jadi ${e.target.value}`,
-                          );
-                          onToast(`Pesanan #${o.id}: ${e.target.value}`);
-                        }}
-                      >
-                        <option value="menunggu">… Menunggu</option>
-                        <option value="selesai">✓ Selesai</option>
-                        <option value="dibatalkan">✕ Dibatalkan</option>
-                      </select>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
+                ...(orders || []).map((o) => [o.id, o.buyerName, o.email,
+                  (o.books || []).map((b) => b.title).join('; '), o.total, o.status, o.createdAt]),
+              ])}>Ekspor CSV</button>
+            {orders === null ? <p className="admin-sub" role="status">Memuat pesanan dari database…</p>
+              : shownOrders.length === 0 ? <p className="admin-sub">Belum ada pesanan yang cocok.</p> : (
+                <ul className="admin-list">
+                  {shownOrders.map((o) => (
+                    <li key={o.id}>
+                      <span>
+                        #{o.id} · {o.buyerName || o.email} <small>· {o.email}</small>
+                        <small> · {(o.books || []).map((b) => b.title).join(', ')}</small>
+                        <small> · {tanggalJam(o.createdAt)}</small>
+                      </span>
+                      <span className="admin-user-actions">
+                        <strong>{formatRupiah(o.total)}</strong>
+                        <select value={o.status} disabled={!!busy} aria-label={`Status pesanan ${o.id}`}
+                          onChange={(e) => act(`ord-${o.id}`, () => updateOrderStatus(o, e.target.value),
+                            { reload: 'orders', success: `Pesanan #${o.id} sekarang ${e.target.value} di database` })}>
+                          <option value="menunggu">Menunggu</option>
+                          <option value="selesai">Selesai (terverifikasi)</option>
+                          <option value="ditolak">Ditolak</option>
+                          <option value="dibatalkan">Dibatalkan</option>
+                        </select>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
           </>
         )}
 
         {section === 'proposals' && (
           <>
             <h1>Persetujuan Usulan Buku</h1>
-            {proposals.length === 0 ? (
-              <p className="admin-sub">Belum ada usulan masuk.</p>
-            ) : (
-              <div style={{ overflowX: 'auto' }}>
-              <table className="admin-table">
-                <thead><tr><th>No</th><th>Judul</th><th>Penulis</th><th>Pengusul</th><th>Alasan</th><th>Status</th><th>Aksi</th></tr></thead>
-                <tbody>
-                {proposals.filter((p) => match(`${p.judul} ${p.penulis} ${p.namaPengusul}`)).map((p, i) => (
-                  <tr key={`${p.id}-${p.at}`}>
-                    <td>{i + 1}</td><td>{p.judul}</td><td>{p.penulis}</td><td>{p.namaPengusul}</td><td>{p.alasan || p.reason || '-'}</td><td>{(p.status || 'menunggu').toUpperCase()}</td>
-                    <td><span className="admin-user-actions"><button type="button" className="btn btn-ghost" onClick={() => setDetailUsulan(p)}>Detail</button><button type="button" className="btn btn-ghost" title="Proses" aria-label="Proses" onClick={() => { saveProposals(proposals.map((x) => (x.id === p.id && x.at === p.at ? { ...x, status: 'proses' } : x)), `Memproses usulan ${p.judul}`); updateProposalDb(p,'proses'); onToast('Usulan diproses'); }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/></svg></button>
-                      {(['menunggu','proses'].includes(p.status) || !p.status) && (<>
-                        <button type="button" className="btn btn-primary" title="Setujui" aria-label="Setujui" onClick={() => { saveProposals(proposals.map((x) => (x.id === p.id && x.at === p.at ? { ...x, status: 'disetujui' } : x)), `Menyetujui usulan ${p.judul}`); updateProposalDb(p,'disetujui'); onToast('Usulan disetujui'); }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 12l5 5L20 6"/></svg></button>
-                        <button type="button" className="btn btn-ghost" title="Tolak" aria-label="Tolak" onClick={() => { saveProposals(proposals.map((x) => (x.id === p.id && x.at === p.at ? { ...x, status: 'ditolak' } : x)), `Menolak usulan ${p.judul}`); updateProposalDb(p,'ditolak'); onToast('Usulan ditolak'); }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
-                      </>)}
-                      <button type="button" className="btn btn-ghost" title="Hapus" aria-label="Hapus" onClick={() => { saveProposals(proposals.filter((x) => !(x.id === p.id && x.at === p.at)), `Menghapus usulan ${p.judul}`); onToast('Usulan dihapus'); }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/></svg></button>
-                    </span></td>
-                  </tr>
-                ))}
-                </tbody>
-              </table>
-              </div>
-            )}
+            {errorBox('proposals', 'Usulan')}
+            {proposals === null ? <p className="admin-sub" role="status">Memuat usulan dari database…</p>
+              : shownProposals.length === 0 ? <p className="admin-sub">Belum ada usulan yang cocok.</p> : (
+                <div style={{ overflowX: 'auto' }}>
+                  <table className="admin-table">
+                    <thead><tr><th>No</th><th>Judul</th><th>Penulis</th><th>Pengusul</th><th>Alasan</th><th>Status</th><th>Aksi</th></tr></thead>
+                    <tbody>
+                      {shownProposals.map((p, i) => (
+                        <tr key={p.id}>
+                          <td>{i + 1}</td><td>{p.title}</td><td>{p.author || '-'}</td>
+                          <td>{p.proposer || '-'}</td><td>{p.reason || '-'}</td>
+                          <td>{(p.status || 'menunggu').toUpperCase()}</td>
+                          <td>
+                            <span className="admin-user-actions">
+                              <button type="button" className="btn btn-ghost" onClick={() => setDetailUsulan(p)}>Detail</button>
+                              <button type="button" className="btn btn-ghost" title="Proses" aria-label="Proses"
+                                disabled={!!busy || p.status === 'proses'}
+                                onClick={() => act(`prop-${p.id}`, () => updateProposalStatus(p, 'proses'),
+                                  { reload: 'proposals', success: 'Usulan ditandai diproses di database' })}>
+                                {ICONS.proses}
+                              </button>
+                              {['menunggu', 'proses'].includes(p.status || 'menunggu') && (
+                                <>
+                                  <button type="button" className="btn btn-primary" title="Setujui" aria-label="Setujui"
+                                    disabled={!!busy}
+                                    onClick={() => act(`prop-${p.id}`, () => updateProposalStatus(p, 'disetujui'),
+                                      { reload: 'proposals', success: 'Usulan disetujui di database' })}>
+                                    {ICONS.setujui}
+                                  </button>
+                                  <button type="button" className="btn btn-ghost" title="Tolak" aria-label="Tolak"
+                                    disabled={!!busy}
+                                    onClick={() => act(`prop-${p.id}`, () => updateProposalStatus(p, 'ditolak'),
+                                      { reload: 'proposals', success: 'Usulan ditolak di database' })}>
+                                    {ICONS.tolak}
+                                  </button>
+                                </>
+                              )}
+                              <button type="button" className="btn btn-ghost" title="Hapus" aria-label="Hapus"
+                                disabled={!!busy}
+                                onClick={() => {
+                                  if (!window.confirm(`Hapus usulan “${p.title}”?`)) return;
+                                  act(`prop-${p.id}`, () => deleteProposal(p.id),
+                                    { reload: 'proposals', success: 'Usulan dihapus dari database' });
+                                }}>
+                                {ICONS.hapus}
+                              </button>
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
           </>
         )}
 
         {section === 'users' && (
           <>
             <h1>Pengguna</h1>
+            {errorBox('users', 'Daftar pengguna')}
             <p role="status" className="admin-muted">
-              {usersStatus === 'loading' && 'Memuat daftar pengguna…'}
-              {usersStatus === 'unavailable' && 'Koneksi data pengguna belum tersedia.'}
-              {usersStatus === 'error' && 'Daftar pengguna gagal dimuat. Silakan coba lagi.'}
-              {usersStatus === 'ready' && `${shownUsers.length} dari ${users.length} profil ditampilkan.`}
+              {users === null && !errors.users && 'Memuat daftar pengguna dari database…'}
+              {users !== null && `${shownUsers.length} dari ${users.length} profil ditampilkan.`}
             </p>
-            {usersStatus === 'error' && (
-              <button type="button" className="btn btn-ghost" onClick={() => setUsersRefresh((n) => n + 1)}>Coba lagi</button>
-            )}
-            {usersStatus === 'ready' && shownUsers.length === 0 && (
+            {users !== null && shownUsers.length === 0 && (
               <p>{query ? 'Tidak ada profil yang cocok dengan pencarian.' : 'Belum ada profil yang tersedia.'}</p>
             )}
-            {usersStatus === 'ready' && shownUsers.length > 0 && <>
-            <button type="button" className="btn btn-ghost admin-add-btn"
-              onClick={() => exportCsv('pengguna.csv', [
-                ['Nama', 'Email', 'Peran'],
-                ...users.map((u) => [u.name, u.email, u.role]),
-              ])}>
-              ↓ Ekspor CSV
-            </button>
-            <div style={{ overflowX: 'auto' }}>
-            <table className="admin-table users-table">
-              <thead><tr><th style={{width:'130px'}}>No. Anggota</th><th>Nama</th><th>Email</th><th>Peran</th><th>Status</th><th>Aksi</th></tr></thead>
-              <tbody>
-              {shownUsers.map((u, i) => (
-                <tr key={u.id}>
-                  <td style={{width:'130px'}}>{'PK-' + Math.abs([...String(u.email||u.id||'')].reduce((a,c)=>((a<<5)-a+c.charCodeAt(0))|0,0)).toString().padStart(8,'0').slice(0,8)}</td>
-                  <td>{u.name}</td>
-                  <td>{u.email}</td>
-                  <td>{u.role.toUpperCase()}</td>
-                  <td>{u.status==='blocked'||u.blocked ? 'DIBLOKIR' : 'AKTIF'}</td>
-                  <td style={{whiteSpace:'nowrap'}}>{u.role!=='admin' && <><button type="button" className="btn btn-ghost" title="Blokir" aria-label="Blokir" onClick={async()=>{onToast&&onToast('Memproses...');try{const {data,error}=await supabase.from('profiles').update({status:'blocked'}).eq('id',u.id).select().abortSignal(AbortSignal.timeout(5000)); if(error)onToast(error.message); else if(!data||!data.length)onToast('Tidak ada baris berubah di database'); else window.location.reload();}catch(e){onToast(e.message)}}}>⊘</button><button type="button" className="btn btn-ghost" title="Aktifkan" aria-label="Aktifkan" onClick={async()=>{onToast&&onToast('Memproses...');try{const {data,error}=await supabase.from('profiles').update({status:'active'}).eq('id',u.id).select().abortSignal(AbortSignal.timeout(5000)); if(error)onToast(error.message); else if(!data||!data.length)onToast('Tidak ada baris berubah di database'); else window.location.reload();}catch(e){onToast(e.message)}}}>✓</button><button type="button" className="btn btn-ghost" title="Hapus" aria-label="Hapus" onClick={async()=>{onToast&&onToast('Memproses...');try{if(!window.confirm('Hapus pengguna ini?'))return; const {data,error}=await supabase.from('profiles').delete().eq('id',u.id).select().abortSignal(AbortSignal.timeout(5000)); if(error)onToast(error.message); else if(!data||!data.length)onToast('Tidak ada baris berubah di database'); else window.location.reload();}catch(e){onToast(e.message)}}}>🗑</button></>}</td>
-                </tr>
-              ))}
-              </tbody>
-            </table>
-            </div>
-            </>}
+            {users !== null && shownUsers.length > 0 && (
+              <>
+                <button type="button" className="btn btn-ghost admin-add-btn"
+                  onClick={() => exportCsv('pengguna.csv', [
+                    ['Nama', 'Email', 'Peran', 'Status'],
+                    ...users.map((u) => [u.name, u.email, u.role, isBlockedStatus(u.status) ? 'diblokir' : 'aktif']),
+                  ])}>Ekspor CSV</button>
+                <div style={{ overflowX: 'auto' }}>
+                  <table className="admin-table users-table">
+                    <thead><tr><th style={{ width: '130px' }}>No. Anggota</th><th>Nama</th><th>Email</th><th>Peran</th><th>Status</th><th>Aksi</th></tr></thead>
+                    <tbody>
+                      {shownUsers.map((u) => {
+                        const blocked = isBlockedStatus(u.status);
+                        const isAdmin = u.role === 'admin';
+                        return (
+                          <tr key={u.id}>
+                            <td style={{ width: '130px' }}>{'PK-' + Math.abs([...String(u.email || u.id || '')].reduce((a, c) => ((a << 5) - a + c.charCodeAt(0)) | 0, 0)).toString().padStart(8, '0').slice(0, 8)}</td>
+                            <td>{u.name || '-'}</td>
+                            <td>{u.email || '-'}</td>
+                            <td>{isAdmin ? 'ADMIN' : 'USER'}</td>
+                            <td>{blocked ? 'DIBLOKIR' : 'AKTIF'}</td>
+                            <td style={{ whiteSpace: 'nowrap' }}>
+                              {!isAdmin && (
+                                <span className="admin-user-actions">
+                                  {blocked ? (
+                                    <button type="button" className="btn btn-ghost" title="Aktifkan" aria-label="Aktifkan"
+                                      disabled={!!busy}
+                                      onClick={async () => {
+                                        const done = await act(`user-${u.id}`,
+                                          () => updateProfileStatus(u.id, 'aktif'), { reload: 'users' });
+                                        if (done) onToast(`Pengguna ${u.name || u.email} diaktifkan (terkonfirmasi database)`);
+                                      }}>
+                                      {ICONS.aktifkan}
+                                    </button>
+                                  ) : (
+                                    <button type="button" className="btn btn-ghost" title="Blokir" aria-label="Blokir"
+                                      disabled={!!busy}
+                                      onClick={async () => {
+                                        if (!window.confirm(`Blokir pengguna ${u.name || u.email}?`)) return;
+                                        const done = await act(`user-${u.id}`,
+                                          () => updateProfileStatus(u.id, 'diblokir'), { reload: 'users' });
+                                        if (done) onToast(`Pengguna ${u.name || u.email} diblokir (terkonfirmasi database)`);
+                                      }}>
+                                      {ICONS.blokir}
+                                    </button>
+                                  )}
+                                  <button type="button" className="btn btn-ghost" title="Hapus" aria-label="Hapus"
+                                    disabled={!!busy}
+                                    onClick={async () => {
+                                      if (!window.confirm(`Hapus profil pengguna ${u.name || u.email} dari database?`)) return;
+                                      const done = await act(`user-${u.id}`,
+                                        () => deleteProfile(u.id), { reload: 'users' });
+                                      if (done) onToast('Profil pengguna dihapus dari database');
+                                    }}>
+                                    {ICONS.hapus}
+                                  </button>
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
           </>
         )}
 
         {section === 'categories' && (
           <>
             <h1>Kategori Buku</h1>
-            <form
-              className="admin-inline-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const name = newCategory.trim();
-                if (!name || categories.includes(name)) return;
-                const next = [...categories, name];
-                setCategories(next);
-                writeJson(CATEGORIES_KEY, next);
-                logActivity(user.name, `Menambah kategori “${name}”`);
-                setNewCategory('');
-                onToast(`Kategori “${name}” ditambahkan`);
-              }}
-            >
-              <input
-                placeholder="Nama kategori baru…"
-                value={newCategory}
-                onChange={(e) => setNewCategory(e.target.value)}
-              />
-              <button type="submit" className="btn btn-primary">+ Tambah Kategori</button>
+            {errorBox('categories', 'Kategori')}
+            <p className="admin-sub">
+              {catalog === null
+                ? 'Jumlah buku di bawah baru dari buku terposting database; katalog Open Library masih dimuat.'
+                : catalogError
+                  ? catalogError
+                  : 'Jumlah buku per kategori dari field kategori: buku terposting database + katalog Open Library 6 subjek terhitung (dedupe judul+penulis), sumber yang sama seperti Statistik. Rak (mis. Koleksi Baru) bukan kategori.'}
+            </p>
+            <form className="admin-inline-form" onSubmit={async (e) => {
+              e.preventDefault();
+              const name = newCategory.trim();
+              if (!name) return;
+              if (categoryNames.some((c) => c.toLowerCase() === name.toLowerCase())) {
+                onToast('Kategori itu sudah ada.');
+                return;
+              }
+              const done = await act('cat-add', () => saveCategory({ name }), { reload: 'categories' });
+              if (done) { setNewCategory(''); onToast(`Kategori “${name}” ditambahkan ke database`); }
+            }}>
+              <input placeholder="Nama kategori baru…" value={newCategory}
+                onChange={(e) => setNewCategory(e.target.value)} />
+              <button type="submit" className="btn btn-primary" disabled={!!busy}>+ Tambah Kategori</button>
             </form>
-            <div style={{ overflowX: 'auto' }}>
-            <table className="admin-table category-table">
-              <thead><tr><th style={{ width: 36 }}>No</th><th>Kategori</th><th>Blok</th><th>Jumlah Buku</th><th>Aksi</th></tr></thead>
-              <tbody>
-              {categories.filter((c) => match(c)).map((c, i) => (
-                <tr key={c}><td>{i + 1}</td><td>{c}</td><td>{{Pemrograman:'Blok A',Sains:'Blok B',Sejarah:'Blok C',Fiksi:'Blok D',Sastra:'Blok Belakang', 'Koleksi Umum':'Blok Belakang'}[c] || 'Blok Umum'}</td><td>{books.filter((b) => (b.category || b.shelf) === c).length + ({Pemrograman:24,Sains:24,Sejarah:24,Fiksi:24}[c] || 0)} buku</td>
-                <td><span className="admin-user-actions"><button type="button" className="btn btn-ghost" title="Batalkan Hapus" aria-label="Batalkan Hapus" onClick={() => { if (!deletedCategory) { onToast('Tidak ada kategori yang dihapus'); return; } const next=[...categories, deletedCategory]; setCategories(next); writeJson(CATEGORIES_KEY, next); onToast(`Kategori ${deletedCategory} dikembalikan`); setDeletedCategory(null); }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button><button type="button" className="btn btn-ghost" title="Edit Nama" aria-label="Edit" onClick={() => { const v = window.prompt('Nama kategori baru:', c); if (v && v.trim() && !categories.includes(v.trim())) { const next = categories.map((x) => (x === c ? v.trim() : x)); setCategories(next); writeJson(CATEGORIES_KEY, next); onToast('Kategori diubah'); } }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M17 3l4 4L8 20l-5 1 1-5z"/></svg></button><button type="button" className="btn btn-ghost" title="Hapus" aria-label="Hapus" onClick={() => { setDeletedCategory(c); const next = categories.filter((x) => x !== c); setCategories(next); writeJson(CATEGORIES_KEY, next); logActivity(user.name, `Menghapus kategori ${c}`); onToast('Kategori dihapus'); }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14"/></svg></button></span></td></tr>
-              ))}
-              </tbody>
-            </table>
-            </div>
+            {categories === null ? <p className="admin-sub" role="status">Memuat kategori dari database…</p> : (
+              <div style={{ overflowX: 'auto' }}>
+                <table className="admin-table category-table">
+                  <thead><tr><th style={{ width: 36 }}>No</th><th>Kategori</th><th>Jumlah Buku</th><th>Aksi</th></tr></thead>
+                  <tbody>
+                    {categories.filter((c) => match(c.name)).map((c, i) => (
+                      <tr key={c.name}>
+                        <td>{i + 1}</td>
+                        <td>{c.name}</td>
+                        <td>{bookCounts.countsByNorm[normText(c.name)] || 0} buku</td>
+                        <td>
+                          <span className="admin-user-actions">
+                            <button type="button" className="btn btn-ghost" title="Edit Nama" aria-label="Edit Nama"
+                              disabled={!!busy}
+                              onClick={async () => {
+                                const v = window.prompt('Nama kategori baru:', c.name);
+                                if (!v || !v.trim() || v.trim() === c.name) return;
+                                const done = await act(`cat-${c.name}`,
+                                  () => saveCategory({ name: v.trim(), block: c.block }, c.name), { reload: 'categories' });
+                                if (done) onToast('Kategori diubah di database');
+                              }}>
+                              {ICONS.edit}
+                            </button>
+                            <button type="button" className="btn btn-ghost" title="Hapus" aria-label="Hapus"
+                              disabled={!!busy}
+                              onClick={async () => {
+                                if (!window.confirm(`Hapus kategori “${c.name}” dari database?`)) return;
+                                const done = await act(`cat-${c.name}`,
+                                  () => deleteCategory(c.name), { reload: 'categories' });
+                                if (done) onToast(`Kategori “${c.name}” dihapus dari database`);
+                              }}>
+                              {ICONS.hapus}
+                            </button>
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </>
         )}
 
         {section === 'stats' && (
           <>
             <h1>Statistik Perpustakaan</h1>
+            {errorBox('users', 'Data pengguna')}{errorBox('loans', 'Data pinjaman')}
+            {errorBox('orders', 'Data pesanan')}{errorBox('books', 'Data buku')}
+            {errorBox('proposals', 'Data usulan')}
             <section className="admin-stats">
               {stats.map(([label, value]) => (
                 <article key={label} className="admin-stat-card">
@@ -767,13 +1188,24 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
                   <span>{label}</span>
                 </article>
               ))}
+              <article className="admin-stat-card">
+                <strong>{loans ? formatRupiah(loans.reduce((s, l) => s + loanFineAmount(l, settings.finePerDay), 0)) : '…'}</strong>
+                <span>Denda belum lunas</span>
+              </article>
             </section>
             <h2>Buku per Kategori</h2>
-            {categoryCounts.length === 0 ? (
-              <p className="admin-sub">Belum ada buku koleksi.</p>
+            <p className="admin-sub">
+              {catalog === null
+                ? 'Katalog Open Library masih dimuat; angka sementara hanya dari buku terposting database.'
+                : catalogError
+                  ? catalogError
+                  : 'Total katalog = buku terposting database terhitung + katalog Open Library 6 subjek terhitung (dedupe judul+penulis; yang disembunyikan admin tidak dihitung), sama seperti halaman Statistik.'}
+            </p>
+            {categoryBars.length === 0 ? (
+              <p className="admin-sub">Belum ada buku terdata.</p>
             ) : (
               <div className="admin-bars">
-                {categoryCounts.map(([name, count]) => (
+                {categoryBars.map(([name, count]) => (
                   <div key={name} className="admin-bar-row">
                     <span>{name}</span>
                     <div className="admin-bar-track">
@@ -784,9 +1216,11 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
                 ))}
               </div>
             )}
-            <h2>Penulis Koleksi</h2>
+            <h2>Penulis Buku Database</h2>
             <p className="admin-sub">
-              {[...new Set(books.flatMap((b) => b.authors || []))].join(', ') || 'Belum ada penulis tercatat.'}
+              {books === null ? 'Memuat…'
+                : [...new Set(books.map((b) => b.author).filter(Boolean))].join(', ')
+                  || 'Belum ada penulis tercatat di database.'}
             </p>
           </>
         )}
@@ -794,67 +1228,29 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
         {section === 'settings' && (
           <div className="settings-layout">
             <h1>Pengaturan Perpustakaan</h1>
-            <h2>Backup & Pulihkan Data</h2>
+            {errorBox('settings', 'Pengaturan')}
+            <h2>Ekspor Data Database</h2>
+            <p className="admin-sub">
+              Unduh salinan JSON data database saat ini (pengguna, pinjaman, pesanan,
+              usulan, buku, kategori, pengaturan). Hanya baca; tidak ada pulihkan dari berkas.
+            </p>
             <div className="admin-user-actions">
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => {
-                  const data = {};
-                  Object.keys(localStorage)
-                    .filter((k) => k.startsWith('perpuskita-'))
-                    .forEach((k) => { data[k] = localStorage.getItem(k); });
-                  const url = URL.createObjectURL(
-                    new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }),
-                  );
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = `backup-perpuskita-${new Date().toISOString().slice(0, 10)}.json`;
-                  a.click();
-                  URL.revokeObjectURL(url);
-                  logActivity(user.name, 'Mengunduh backup data');
-                  onToast('Backup data diunduh ↓');
-                }}
-              >
-                ↓ Unduh Backup
+              <button type="button" className="btn btn-primary" onClick={exportDbJson}>
+                Unduh Ekspor JSON
               </button>
-              <label className="btn btn-ghost">
-                ↑ Pulihkan dari Backup
-                <input
-                  type="file"
-                  accept="application/json"
-                  className="visually-hidden-file"
-                  aria-label="Pulihkan dari Backup"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (!file) return;
-                    const reader = new FileReader();
-                    reader.onload = () => {
-                      try {
-                        const data = JSON.parse(reader.result);
-                        Object.entries(data).forEach(([k, v]) => {
-                          if (k.startsWith('perpuskita-')) localStorage.setItem(k, v);
-                        });
-                        onToast('Data dipulihkan. Memuat ulang…');
-                        setTimeout(() => window.location.reload(), 800);
-                      } catch {
-                        onToast('File backup tidak valid ✕');
-                      }
-                    };
-                    reader.readAsText(file);
-                  }}
-                />
-              </label>
             </div>
-            <form
-              className="admin-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                writeJson(SETTINGS_KEY, settings);
-                logActivity(user.name, 'Mengubah pengaturan perpustakaan');
-                onToast('Pengaturan disimpan ⚙');
-              }}
-            >
+            <form className="admin-form" onSubmit={async (e) => {
+              e.preventDefault();
+              const done = await act('settings', () => saveSettings({
+                libraryName: settings.libraryName.trim() || 'PerpusKita',
+                loanDays: Math.max(1, Number(settings.loanDays) || 14),
+                finePerDay: Math.max(0, Number(settings.finePerDay) || 0),
+                openHours: settings.openHours,
+                announcement: settings.announcement,
+                maintenance: Boolean(settings.maintenance),
+              }));
+              if (done) { setSettings(done); onToast('Pengaturan disimpan ke database'); }
+            }}>
               <label>Nama perpustakaan
                 <input value={settings.libraryName}
                   onChange={(e) => setSettings({ ...settings, libraryName: e.target.value })} />
@@ -868,55 +1264,54 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
                   onChange={(e) => setSettings({ ...settings, finePerDay: Number(e.target.value) })} />
               </label>
               <label>Pengumuman di beranda (kosongkan bila tidak ada)
-                <input
-                  placeholder="Mis. Libur semester 25 Des–1 Jan"
+                <input placeholder="Mis. Libur semester 25 Des–1 Jan"
                   value={settings.announcement}
-                  onChange={(e) => setSettings({ ...settings, announcement: e.target.value })}
-                />
+                  onChange={(e) => setSettings({ ...settings, announcement: e.target.value })} />
               </label>
               <label className="admin-check">
-                <input
-                  type="checkbox"
-                  checked={settings.maintenance}
-                  onChange={(e) => setSettings({ ...settings, maintenance: e.target.checked })}
-                />
+                <input type="checkbox" checked={Boolean(settings.maintenance)}
+                  onChange={(e) => setSettings({ ...settings, maintenance: e.target.checked })} />
                 Mode pemeliharaan (tutup situs publik sementara)
               </label>
               <label>Jam buka
                 <input value={settings.openHours}
                   onChange={(e) => setSettings({ ...settings, openHours: e.target.value })} />
               </label>
-              <button type="submit" className="btn btn-primary">Simpan Pengaturan</button>
+              <button type="submit" className="btn btn-primary" disabled={busy === 'settings'}>
+                {busy === 'settings' ? 'Menyimpan…' : 'Simpan Pengaturan'}
+              </button>
             </form>
-              <div className="settings-cards">
-                <div className="admin-card"><h3>Impor Katalog CSV</h3><p className="admin-sub">Judul,Penulis,Kategori,Harga per baris</p>
-              <input type="file" accept=".csv" aria-label="Impor Katalog CSV" onChange={(e)=>{const f=e.target.files?.[0]; if(!f) return; f.text().then((t)=>{const rows=t.split('\n').map((r)=>r.trim()).filter(Boolean); const imp=rows.map((r,i)=>{const [title,author,category,price]=r.split(',').map((x)=>(x||'').trim()); return {id:`csv-${Date.now()}-${i}`,title,author,category:category||'Koleksi Umum',shelf:category||'Koleksi Umum',free:!(Number(price)>0),price:Number(price)||0,status:'posted',owner:'admin'};}).filter((b)=>b.title); saveBooks([...imp,...books],'Impor CSV'); onToast(`${imp.length} buku terimpor`);});}} />
+            <div className="settings-cards">
+              <div className="admin-card">
+                <h3>Impor Katalog CSV</h3>
+                <p className="admin-sub">Judul,Penulis,Kategori,Harga per baris. Buku langsung terposting ke database.</p>
+                <input type="file" accept=".csv" aria-label="Impor Katalog CSV" disabled={!!busy}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) importCsv(f);
+                    e.target.value = '';
+                  }} />
               </div>
-                <div className="admin-card"><h3>Kupon Promo</h3>
-              <p className="admin-sub">{getCoupons().map((c)=>`${c.code} (${c.percent}%)`).join(', ')||'Belum ada kupon.'}</p>
-              <button type="button" className="btn btn-ghost" onClick={() => { const code=window.prompt('Kode kupon:'); if(!code) return; const percent=Number(window.prompt('Diskon persen 1-90:','10'))||0; if(percent<1||percent>90){onToast('Diskon 1-90%');return;} saveCoupons([...getCoupons(),{code:code.trim().toUpperCase(),percent}]); onToast('Kupon dibuat'); }}>Buat Kupon</button>
-              </div>
-              </div>
+            </div>
           </div>
         )}
 
         {section === 'activity' && (
           <>
             <h1>Catatan Aktivitas</h1>
-            {activity.length === 0 ? (
-              <p className="admin-sub">Belum ada aktivitas tercatat.</p>
-            ) : (
-              <ul className="admin-list">
-                {activity
-                  .filter((a) => match(`${a.actor} ${a.action}`))
-                  .map((a) => (
-                    <li key={a.id}>
-                      <span>◷ {a.actor} — {a.action}</span>
-                      <small>{new Date(a.at).toLocaleString('id-ID')}</small>
-                    </li>
-                  ))}
-              </ul>
-            )}
+            {errorBox('activity', 'Catatan aktivitas')}
+            {activity === null ? <p className="admin-sub" role="status">Memuat aktivitas dari database…</p>
+              : activity.filter((a) => match(`${a.actor} ${a.action}`)).length === 0
+                ? <p className="admin-sub">Belum ada aktivitas tercatat di database.</p> : (
+                  <ul className="admin-list">
+                    {activity.filter((a) => match(`${a.actor} ${a.action}`)).map((a, i) => (
+                      <li key={`${a.at}-${i}`}>
+                        <span>{a.actor} — {a.action}</span>
+                        <small>{tanggalJam(a.at)}</small>
+                      </li>
+                    ))}
+                  </ul>
+                )}
           </>
         )}
 
@@ -927,7 +1322,7 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
               {user.photo ? (
                 <img loading="lazy" className="admin-profile-photo" src={user.photo} alt="Foto profil admin" />
               ) : (
-                <span className="admin-profile-photo admin-avatar-fallback">🛡️</span>
+                <span className="admin-profile-photo admin-avatar-fallback">{(user.name || 'A').slice(0, 1).toUpperCase()}</span>
               )}
               <label className="btn btn-primary">
                 Ganti Foto Profil
@@ -937,10 +1332,10 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
                 <input value={profileName} onChange={(e) => setProfileName(e.target.value)} />
               </label>
               <p className="admin-sub">{user.email} · peran ADMIN</p>
-              <button type="button" className="btn btn-primary"
-                onClick={() => {
-                  updateProfile({ name: profileName.trim() || user.name });
-                  onToast('Profil admin disimpan ✓');
+              <button type="button" className="btn btn-primary" disabled={!!busy}
+                onClick={async () => {
+                  const done = await act('profile', () => updateProfile({ name: profileName.trim() || user.name }));
+                  if (done !== undefined) onToast('Profil admin disimpan');
                 }}>
                 Simpan Profil
               </button>
@@ -953,26 +1348,70 @@ export default function AdminDashboard({ onNavigate, onToast, theme, onToggleThe
                 <input type="password" value={passwords.next}
                   onChange={(e) => setPasswords({ ...passwords, next: e.target.value })} />
               </label>
-              <button type="button" className="btn btn-ghost"
+              <button type="button" className="btn btn-ghost" disabled={!!busy}
                 onClick={async () => {
-                  try {
-                    await changePassword({ currentPassword: passwords.old, newPassword: passwords.next });
+                  const done = await act('password',
+                    () => changePassword({ currentPassword: passwords.old, newPassword: passwords.next }));
+                  if (done !== undefined) {
                     setPasswords({ old: '', next: '' });
-                    logActivity(user.name, 'Mengganti kata sandi admin');
                     onToast('Kata sandi berhasil diperbarui.');
-                  } catch (error) { onToast(error.message); }
+                  }
                 }}>
                 Ganti Kata Sandi
               </button>
             </section>
           </>
         )}
-        {detailUsulan && (<AppDialog label="Detail Usulan" onClose={() => setDetailUsulan(null)}><div className="modal-card"><h2>Detail Usulan</h2><p><b>{detailUsulan.judul}</b></p><p>Penulis: {detailUsulan.penulis}</p><p>Pengusul: {detailUsulan.namaPengusul}</p><p>Alasan: {detailUsulan.alasan || detailUsulan.reason || '-'}</p><p>Status: {(detailUsulan.status||'menunggu').toUpperCase()}</p><button type="button" className="btn btn-primary" onClick={()=>setDetailUsulan(null)}>Tutup</button></div></AppDialog>)}
-        {actionModal && (<AppDialog label={actionModal.type === 'price' || actionModal.type === 'modprice' ? 'Atur Harga' : actionModal.type === 'discount' ? 'Pasang Diskon' : actionModal.type === 'title' ? 'Edit Judul' : 'Hapus Buku'} onClose={() => setActionModal(null)}><div className="modal-card"><h2>{actionModal.type==='price'||actionModal.type==='modprice'?'Atur Harga':actionModal.type==='discount'?'Pasang Diskon':actionModal.type==='title'?'Edit Judul':'Hapus Buku'}</h2><p>{actionModal.book.title}</p>{actionModal.type!=='delete' ? <label>{actionModal.type === 'discount' ? 'Diskon (%)' : actionIsNumber ? 'Harga (Rp)' : 'Judul buku'}
+
+        {detailUsulan && (
+          <AppDialog label="Detail Usulan" onClose={() => setDetailUsulan(null)}>
+            <div className="modal-card">
+              <h2>Detail Usulan</h2>
+              <p><b>{detailUsulan.title}</b></p>
+              <p>Penulis: {detailUsulan.author || '-'}</p>
+              <p>Penerbit: {detailUsulan.publisher || '-'}</p>
+              <p>Pengusul: {detailUsulan.proposer || '-'}</p>
+              <p>Alasan: {detailUsulan.reason || '-'}</p>
+              <p>Status: {(detailUsulan.status || 'menunggu').toUpperCase()}</p>
+              <button type="button" className="btn btn-primary" onClick={() => setDetailUsulan(null)}>Tutup</button>
+            </div>
+          </AppDialog>
+        )}
+
+        {actionModal && (
+          <AppDialog
+            label={actionModal.type === 'modprice' ? 'Setujui Buku' : actionModal.type === 'price' ? 'Atur Harga' : actionModal.type === 'discount' ? 'Pasang Diskon' : 'Edit Judul'}
+            onClose={() => setActionModal(null)}>
+            <div className="modal-card">
+              <h2>{actionModal.type === 'modprice' ? 'Setujui Buku' : actionModal.type === 'price' ? 'Atur Harga' : actionModal.type === 'discount' ? 'Pasang Diskon' : 'Edit Judul'}</h2>
+              <p>{actionModal.book.title}</p>
+              <label>
+                {actionModal.type === 'discount' ? 'Diskon (%)'
+                  : actionModal.type === 'modprice' ? 'Harga final (Rp), 0 = gratis'
+                    : actionIsNumber ? 'Harga (Rp), 0 = gratis' : 'Judul buku'}
                 <input type={actionIsNumber ? 'number' : 'text'} min={actionIsNumber ? 0 : undefined}
                   max={actionModal.type === 'discount' ? 90 : undefined} value={actionModal.value}
                   onChange={(e) => setActionModal({ ...actionModal, value: e.target.value })} />
-              </label> : <p>Buku ini dihapus dari daftar admin dan Produk. Draft berbeda: draft hanya disembunyikan sementara.</p>}<div className="admin-user-actions"><button type="button" className="btn btn-ghost" onClick={()=>setActionModal(null)}>Batal</button><button type="button" className="btn btn-primary" disabled={!actionValueValid} onClick={()=>{const v=actionModal.value; if(actionModal.type==='modprice'){const final=Math.max(0,Number(v)||0); saveBooks(books.map((x)=>x.id===actionModal.book.id?{...x,price:final,free:final===0}:x),`Mengatur harga ${actionModal.book.title}`); onToast(`Harga diatur ${formatRupiah(final)}, pengguna menerima notifikasi`); logActivity(user.name,`Harga ${actionModal.book.title} diubah jadi ${formatRupiah(final)}`);} if(actionModal.type==='price') saveOverride(actionModal.book.id,{price:Math.max(0,Number(v)||0)}); if(actionModal.type==='discount') saveOverride(actionModal.book.id,{discount:Math.min(90,Math.max(0,Number(v)||0))}); if(actionModal.type==='title'&&v.trim()) saveOverride(actionModal.book.id,{title:v.trim()}); if(actionModal.type==='delete') saveOverride(actionModal.book.id,{deleted:true,hidden:true}); setActionModal(null);}}>{actionModal.type==='delete'?'Hapus':'Simpan'}</button></div></div></AppDialog>)}
+              </label>
+              {actionModal.type === 'modprice' && (
+                <label>Rak tujuan
+                  <select value={actionModal.shelf}
+                    onChange={(e) => setActionModal({ ...actionModal, shelf: e.target.value })}>
+                    {[...new Set([...RAK, actionModal.shelf])].filter(Boolean)
+                      .map((r) => <option key={r} value={r}>{r}</option>)}
+                  </select>
+                </label>
+              )}
+              <div className="admin-user-actions">
+                <button type="button" className="btn btn-ghost" onClick={() => setActionModal(null)}>Batal</button>
+                <button type="button" className="btn btn-primary" disabled={!actionValueValid || !!busy}
+                  onClick={submitActionModal}>
+                  {actionModal.type === 'modprice' ? 'Setujui & Posting' : 'Simpan'}
+                </button>
+              </div>
+            </div>
+          </AppDialog>
+        )}
       </main>
     </div>
   );

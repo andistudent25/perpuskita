@@ -6,8 +6,9 @@
 //   seret mouse untuk melihat sekeliling, Shift untuk berlari.
 // - Lorong-lorong rak panjang berisi ratusan buku; arahkan
 //   bidikan ke buku lalu klik / tekan E untuk mengambilnya.
-// - Meja ADMIN / Sirkulasi: upload buku baru (langsung muncul
-//   di rak Koleksi Baru), proses peminjaman, dan pengembalian.
+// - Meja ADMIN / Sirkulasi: upload buku baru (menunggu moderasi
+//   admin, tidak langsung tampil di rak), pinjam, denda,
+//   pengembalian, dan beli menuju Pesanan Saya.
 // - Mode Tur: kamera berjalan sendiri menyusuri lorong.
 // Halaman dimuat lazy supaya katalog utama tetap ringan.
 // ============================================================
@@ -16,13 +17,19 @@ import AppDialog from '../components/AppDialog.jsx';
 import * as THREE from 'three';
 import { coverUrl, fetchBookDetail, fetchBooksBySubject } from '../services/api.js';
 import Book3D from '../components/Book3D.jsx';
-import { bookPrice, formatRupiah, loanFine, useBorrow } from '../context/BorrowContext.jsx';
+import { useBorrow } from '../context/BorrowContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
-import { isFreeBook } from './ProductsPage.jsx';
+import {
+  createBook, fetchOverrides, fetchPostedBooks,
+  loanFineAmount, uploadBookFile, withSignedCovers,
+} from '../services/db.js';
+import useSettings from '../hooks/useSettings.js';
+import { effectivePrice, formatRupiah, isFreeBook } from '../services/pricing.js';
 import { ErrorState, LoadingSkeleton } from '../components/StatusViews.jsx';
 import { loadAisles } from '../utils/loadAisles.js';
 import { createLatestRequest } from '../utils/latestRequest.js';
 import { bookPullSound, isMuted, setMuted, successSound } from '../services/sounds.js';
+import { findNearestBook } from '../services/nearestBook.js';
 
 const AISLES = [
   { subject: 'programming', label: 'Blok A · Pemrograman' },
@@ -35,14 +42,73 @@ const SPINE_COLORS = [
   '#9d2c4a', '#3f6212', '#1e40af', '#92400e', '#6d28d9', '#065f46',
   '#a16207', '#155e75', '#831843', '#365314',
 ];
-const CUSTOM_KEY = 'perpuskita-custom-books';
+// Cache katalog 3D terakhir yang berhasil dimuat (id + judul saja),
+// supaya rak tidak kosong saat Open Library gagal sebagian.
+const CATALOG_CACHE_KEY = 'perpuskita-3d-catalog-cache';
 
-function loadCustomBooks() {
+function loadCatalogCache() {
   try {
-    return JSON.parse(localStorage.getItem(CUSTOM_KEY)) || [];
+    const parsed = JSON.parse(localStorage.getItem(CATALOG_CACHE_KEY) || '{}');
+    return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
-    return [];
+    return {};
   }
+}
+function saveCatalogCache(aisleBooks) {
+  try {
+    const cache = loadCatalogCache();
+    aisleBooks.forEach((aisle) => {
+      if (aisle.books?.length) {
+        cache[aisle.subject] = aisle.books.slice(0, 96)
+          .map((b) => ({ id: b.id, title: b.title }));
+      }
+    });
+    localStorage.setItem(CATALOG_CACHE_KEY, JSON.stringify(cache));
+  } catch { /* cache hanya cadangan, kegagalan simpan diabaikan */ }
+}
+function cachedAisleBooks(subject) {
+  const rows = loadCatalogCache()[subject];
+  if (!Array.isArray(rows)) return [];
+  return rows.filter((b) => b?.id && b?.title)
+    .map((b) => ({ id: b.id, title: b.title, authors: [], year: null, coverId: null, fromCache: true }));
+}
+// Open Library per lorong: coba maks 3x dengan backoff, tiap percobaan
+// dibatasi 6 detik supaya satu lorong lambat tidak menahan semuanya.
+async function fetchSubjectWithRetry(subject, limit, { signal } = {}) {
+  let lastError;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (signal?.aborted) throw new Error('Permintaan dibatalkan');
+    const controller = new AbortController();
+    const onAbort = () => controller.abort();
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => controller.abort(), 6000);
+    try {
+      const books = await fetchBooksBySubject(subject, limit, { signal: controller.signal });
+      if (books?.length) return books;
+      throw new Error('Katalog kosong');
+    } catch (err) {
+      lastError = err;
+      if (signal?.aborted) throw err;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    }
+    if (attempt < 2) {
+      await new Promise((resolve) => { setTimeout(resolve, 600 * (2 ** attempt)); });
+    }
+  }
+  throw lastError || new Error('Katalog tidak tersedia');
+}
+// Samakan nilai shelf/kategori buku database ke kunci rak 3D.
+function normalizeShelfKey(book) {
+  const raw = String(book?.shelf || book?.category || '').toLowerCase();
+  if (/program|komputer|teknologi/.test(raw)) return 'programming';
+  if (/sains|science|alam/.test(raw)) return 'science';
+  if (/sejarah|history/.test(raw)) return 'history';
+  if (/fiksi|fiction|novel/.test(raw)) return 'fiction';
+  if (/sastra/.test(raw)) return 'sastra';
+  if (/umum/.test(raw)) return 'umum';
+  return 'koleksi-baru';
 }
 
 export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
@@ -71,24 +137,47 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
   const [muted, setMutedState] = useState(isMuted());
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [pseudoFull, setPseudoFull] = useState(false);
-  const fullWanted = useRef(false);
   const [fps, setFps] = useState(0);
   const [night, setNight] = useState(false);
   const [locateQuery, setLocateQuery] = useState('');
   const [pos, setPos] = useState({ x: 0, z: 13.5, yaw: Math.PI });
   const [catalogTitles, setCatalogTitles] = useState([]);
-  const [customBooks, setCustomBooks] = useState(loadCustomBooks);
-  const [uploadForm, setUploadForm] = useState({ title: '', authors: '', year: '', shelf: 'koleksi-baru' });
+  const [overrides, setOverrides] = useState({});
+  const settings = useSettings();
+  const [uploadForm, setUploadForm] = useState({
+    title: '', authors: '', category: 'Koleksi Umum', proposedPrice: '',
+    year: '', shelf: 'koleksi-baru',
+  });
+  const [uploadFiles, setUploadFiles] = useState({ pdf: null, cover: null });
   const [borrowForm, setBorrowForm] = useState({ nama: '', nim: '' });
+  const [busy, setBusy] = useState('');
+  const [adminError, setAdminError] = useState('');
+  const [lastLoan, setLastLoan] = useState(null);
+  const [finePendingIds, setFinePendingIds] = useState([]);
+  const borrow = useBorrow();
   const {
     items, addBook, removeBook, clearBooks, isBorrowed,
-    loans, addLoan, returnLoan, payFine, addToCart, inCart,
-  } = useBorrow();
+    loans, addLoan, returnLoan, addToCart, inCart,
+  } = borrow;
+  // Nama fungsi verifikasi denda mengikuti BorrowContext yang aktif:
+  // utamakan requestFineVerification, payFine hanya cadangan lama.
+  const requestFineVerification = borrow.requestFineVerification || null;
+  const loansError = borrow.loansError || '';
+  const refreshLoans = borrow.refreshLoans || null;
   const { user } = useAuth();
+  const activeLoans = (loans || []).filter((loan) => !loan.returned);
+  const fineLoans = activeLoans.filter(
+    (loan) => loanFineAmount(loan, settings.finePerDay) > 0,
+  );
+  const selectedOverride = selected ? overrides[selected.id] : null;
+  const selectedPrice = selected ? effectivePrice(selected, selectedOverride) : 0;
+  const selectedFree = selected ? isFreeBook(selected, selectedOverride) : true;
+  const openAdminRef = useRef(null);
+  const interactionBlockedRef = useRef(false);
   // Meja admin (upload/pinjam/denda/kembali/beli) hanya untuk yang login.
   function openAdmin(tab) {
     if (!user) {
-      onToast?.('Masuk atau daftar dulu untuk memakai Meja Admin ');
+      onToast?.('Masuk atau daftar dulu untuk memakai Meja Admin.');
       onNavigate?.('login');
       return;
     }
@@ -96,6 +185,10 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
     if (tab) setAdminTab(tab);
     setAdminOpen(true);
   }
+  // Callback scene 3D dibuat sekali saat mount; lewat ref ini ia selalu
+  // memakai user/tab terbaru (bukan closure lama saat auth belum siap).
+  openAdminRef.current = openAdmin;
+  interactionBlockedRef.current = readerOpen || adminOpen;
 
   useEffect(() => {
     const panel = readerOpen ? readerPanel.current : adminOpen ? servicePanel.current : null;
@@ -132,18 +225,20 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
   }, [nearAdmin, floatDismissed, adminOpen, readerOpen]);
 
   useEffect(() => {
-    localStorage.setItem(CUSTOM_KEY, JSON.stringify(customBooks));
-  }, [customBooks]);
+    if (user?.name) {
+      setBorrowForm((prev) => (prev.nama ? prev : { ...prev, nama: user.name }));
+    }
+  }, [user?.name]);
 
+  // Papan sambutan: nama perpustakaan + jam buka dari pengaturan.
   useEffect(() => {
-    const top = loans[0]?.title;
     apiRef.current?.setBoard([
       'Selamat datang di',
-      'PerpusKita',
-      top ? `Terakhir dipinjam:` : 'Jam buka 08.00 - 21.00',
-      top || 'Selamat membaca!',
+      settings.libraryName || 'PerpusKita',
+      `Jam buka ${settings.openHours || '08.00–16.00 WIB'}`,
+      settings.announcement || 'Selamat membaca!',
     ]);
-  }, [loans, status]);
+  }, [settings, status]);
 
   // Saat panel baca/admin terbuka, buku 3D di tangan disembunyikan
   // supaya tidak menutupi layar.
@@ -151,64 +246,43 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
     apiRef.current?.setCarriedVisible(!(readerOpen || adminOpen));
   }, [readerOpen, adminOpen, selected]);
 
-  // Layar penuh: masuk/keluar fullscreen, ukuran canvas mengikuti
-  // otomatis lewat ResizeObserver di dalam scene.
-  // Layar penuh yang kokoh: coba fullscreen bawaan browser; bila
-  // browser langsung mengeluarkannya lagi (terjadi di sebagian
-  // Chrome/Linux), otomatis beralih ke mode penuh cadangan yang
-  // memenuhi seluruh jendela dan tetap bisa keluar dengan Esc.
+  // Layar penuh HANYA pseudo-fullscreen: wadah fixed inset 0
+  // seukuran viewport. Fullscreen native dihapus karena verifikasi
+  // klik menunjukkan canvas bergeser kanan, toolbar terpotong, dan
+  // kontrol bawah hilang meski CSS dipaksa; fixture pseudo terbukti
+  // HUD + kontrol utuh. Esc/tombol keluar.
   useEffect(() => {
-    const onChange = () => {
-      const active = Boolean(document.fullscreenElement);
-      setIsFullscreen(active);
-      if (!active) fullWanted.current = false;
-    };
+    if (!pseudoFull) return undefined;
     const onKey = (e) => {
-      if (e.key === 'Escape' && pseudoFull) {
-        fullWanted.current = false;
+      if (e.key === 'Escape') {
         setPseudoFull(false);
         setIsFullscreen(false);
       }
     };
-    document.addEventListener('fullscreenchange', onChange);
     document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [pseudoFull]);
+
+  // Canvas mengikuti ukuran wadah saat pseudo berubah: ResizeObserver
+  // scene menangkapnya, event resize ini memastikan renderer
+  // menghitung ulang sesudah layout fixed/normal benar-benar terpasang.
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    const timer = setTimeout(() => {
+      window.dispatchEvent(new Event('resize'));
+    }, 60);
     return () => {
-      document.removeEventListener('fullscreenchange', onChange);
-      document.removeEventListener('keydown', onKey);
+      cancelAnimationFrame(raf);
+      clearTimeout(timer);
     };
   }, [pseudoFull]);
 
-  async function toggleFullscreen() {
-    if (pseudoFull || (isFullscreen && !document.fullscreenElement)) {
-      fullWanted.current = false;
-      setPseudoFull(false);
-      setIsFullscreen(false);
-      return;
-    }
-    if (document.fullscreenElement) {
-      fullWanted.current = false;
-      await document.exitFullscreen().catch(() => {});
-      return;
-    }
-    fullWanted.current = true;
-    try {
-      await wrapRef.current?.requestFullscreen({ navigationUI: 'hide' });
-      if (!document.fullscreenElement) {
-        setPseudoFull(true);
-        setIsFullscreen(true);
-      }
-    } catch {
-      try {
-        await wrapRef.current?.requestFullscreen();
-        if (!document.fullscreenElement) {
-          setPseudoFull(true);
-          setIsFullscreen(true);
-        }
-      } catch {
-        setPseudoFull(true);
-        setIsFullscreen(true);
-      }
-    }
+  function toggleFullscreen() {
+    const next = !pseudoFull;
+    setPseudoFull(next);
+    setIsFullscreen(next);
   }
 
   useEffect(() => {
@@ -216,38 +290,81 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
     let cleanup = () => {};
     const controller = new AbortController();
     (async () => {
-      const aisleBooks = await loadAisles(AISLES, fetchBooksBySubject, { signal: controller.signal });
+      const [aisleResult, postedResult, overridesResult] = await Promise.allSettled([
+        loadAisles(AISLES, fetchSubjectWithRetry, {
+          signal: controller.signal, timeoutMs: 25000,
+        }),
+        fetchPostedBooks().then((books) => withSignedCovers(books)),
+        fetchOverrides(),
+      ]);
       if (disposed || !mountRef.current) return;
-      setCatalogWarning(aisleBooks.some(aisle => aisle.unavailable));
-      setCatalogTitles(
-        [...new Set([
-          ...aisleBooks.flatMap((a) => a.books.map((b) => b.title)),
-          ...loadCustomBooks().map((b) => b.title),
-        ])],
-      );
+      const rawAisles = aisleResult.status === 'fulfilled'
+        ? aisleResult.value
+        : AISLES.map((aisle) => ({ ...aisle, books: [], unavailable: true }));
+      // Lorong yang gagal diisi cache katalog terakhir; banner hanya
+      // bila SEMUA lorong gagal dan tidak ada cache sama sekali.
+      let usedCache = false;
+      const aisleBooks = rawAisles.map((aisle) => {
+        if (aisle.books?.length) return aisle;
+        const cached = cachedAisleBooks(aisle.subject);
+        if (cached.length) usedCache = true;
+        return { ...aisle, books: cached, unavailable: true };
+      });
+      saveCatalogCache(rawAisles);
+      const allFailed = rawAisles.every((aisle) => !aisle.books?.length);
+      setCatalogWarning(allFailed && !usedCache);
+      const postedBooks = postedResult.status === 'fulfilled'
+        ? postedResult.value.map((book) => ({ ...book, shelf: normalizeShelfKey(book) }))
+        : [];
+      if (postedResult.status === 'rejected') {
+        console.error('[Room3D] buku posted gagal dimuat:', postedResult.reason);
+      }
+      const overrideMap = overridesResult.status === 'fulfilled' ? overridesResult.value : {};
+      if (overridesResult.status === 'rejected') {
+        console.error('[Room3D] override katalog gagal dimuat:', overridesResult.reason);
+      }
+      setOverrides(overrideMap);
+      const visibleAisles = aisleBooks.map((aisle) => ({
+        ...aisle,
+        books: aisle.books
+          .filter((book) => !overrideMap[book.id]?.hidden)
+          .map((book) => (overrideMap[book.id]?.title_override
+            ? { ...book, title: overrideMap[book.id].title_override }
+            : book)),
+      }));
+      const visiblePosted = postedBooks.filter((book) => !overrideMap[book.id]?.hidden);
+      setCatalogTitles([...new Set([
+        ...visibleAisles.flatMap((a) => a.books.map((b) => b.title)),
+        ...visiblePosted.map((b) => b.title),
+      ])]);
       try {
-      cleanup = initLibrary(mountRef.current, aisleBooks, loadCustomBooks(), {
-        onSelect: (book) => {
-          if (disposed) return;
-          const request = descriptions.current.start();
-          setSelected(book);
-          setReaderOpen(true);
-          setSelectedDesc(null);
-          if (!book.custom) {
-            fetchBookDetail(book.id, { signal: request.signal })
-              .then((d) => !disposed && request.isCurrent() && setSelectedDesc(d.description))
-              .catch(() => {});
-          }
-        },
-        onAim: (label) => !disposed && setAimLabel(label),
-        onZone: (z) => !disposed && setZone(z),
-        onAdmin: () => !disposed && openAdmin(),
-        onNearAdmin: (v) => !disposed && setNearAdmin(v),
-        onTourEnd: () => !disposed && setTouring(false),
-        onFps: (v) => !disposed && setFps(v),
-        onPos: (v) => !disposed && setPos(v),
-      }, apiRef);
-      setStatus('success');
+        cleanup = initLibrary(mountRef.current, visibleAisles, visiblePosted, {
+          onSelect: (book) => {
+            if (disposed) return;
+            const request = descriptions.current.start();
+            setSelected(book);
+            setReaderOpen(true);
+            setSelectedDesc(book.description || null);
+            if (!book.custom && String(book.id).startsWith('/works/')) {
+              fetchBookDetail(book.id, { signal: request.signal })
+                .then((d) => !disposed && request.isCurrent() && setSelectedDesc(d.description))
+                .catch(() => {});
+            }
+          },
+          onToast: (message) => !disposed && onToast?.(message),
+          onAim: (label) => !disposed && setAimLabel(label),
+          onZone: (z) => !disposed && setZone(z),
+          onAdmin: () => !disposed && openAdminRef.current?.(),
+          onNearAdmin: (v) => !disposed && setNearAdmin(v),
+          onTourEnd: () => !disposed && setTouring(false),
+          onFps: (v) => !disposed && setFps(v),
+          onPos: (v) => !disposed && setPos(v),
+          isInteractionBlocked: () => interactionBlockedRef.current,
+        }, apiRef, {
+          libraryName: settings.libraryName || 'PerpusKita',
+          openHours: settings.openHours || '08.00–20.00 WIB',
+        });
+        setStatus('success');
       } catch (err) {
         if (!disposed) {
           setErrorMsg(`Perpustakaan 3D error: ${err.message}`);
@@ -261,53 +378,162 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
       controller.abort();
       cleanup();
     };
+    // Scene dibangun sekali; settings awal cukup untuk papan sambutan,
+    // perubahan berikutnya dikirim lewat setBoard.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function handleUpload(e) {
+  async function handleUpload(e) {
     e.preventDefault();
+    if (busy) return;
     if (!uploadForm.title.trim() || !uploadForm.authors.trim()) {
-      onToast('Judul dan penulis wajib diisi');
+      onToast('Judul dan penulis wajib diisi.');
       return;
     }
-    const book = {
-      id: `custom-${Date.now()}`,
-      title: uploadForm.title.trim(),
-      authors: uploadForm.authors.split(',').map((s) => s.trim()).filter(Boolean),
-      year: uploadForm.year ? Number(uploadForm.year) : null,
-      coverId: null,
-      subjects: ['Koleksi Baru'],
-      shelf: uploadForm.shelf,
-      custom: true,
-    };
-    setCustomBooks((prev) => [...prev, book]);
-    setCatalogTitles((prev) => [...new Set([...prev, book.title])]);
-    apiRef.current?.addCustomBook(book);
-    setUploadForm({ title: '', authors: '', year: '', shelf: uploadForm.shelf });
-    successSound();
-    onToast(`“${book.title}” ter-upload dan sudah ditaruh di rak pilihanmu`);
+    const proposedPrice = Math.max(0, Number(uploadForm.proposedPrice) || 0);
+    if (uploadFiles.pdf && !/\.pdf$/i.test(uploadFiles.pdf.name)
+        && uploadFiles.pdf.type !== 'application/pdf') {
+      onToast('File buku harus berformat PDF.');
+      return;
+    }
+    if (uploadFiles.cover && !uploadFiles.cover.type.startsWith('image/')) {
+      onToast('File sampul harus berupa gambar.');
+      return;
+    }
+    setBusy('upload');
+    setAdminError('');
+    try {
+      const pdfPath = uploadFiles.pdf
+        ? await uploadBookFile(uploadFiles.pdf, 'pdf') : null;
+      const coverPath = uploadFiles.cover
+        ? await uploadBookFile(uploadFiles.cover, 'cover') : null;
+      await createBook({
+        title: uploadForm.title.trim(),
+        author: uploadForm.authors.trim(),
+        category: uploadForm.category.trim() || 'Koleksi Umum',
+        year: uploadForm.year ? Number(uploadForm.year) : null,
+        shelf: uploadForm.shelf,
+        price: proposedPrice,
+        proposedPrice,
+        status: 'menunggu',
+        pdfPath,
+        coverPath,
+      });
+      // Sengaja TIDAK ditambahkan ke rak: tampil setelah admin menyetujui.
+      setUploadForm({
+        title: '', authors: '', category: 'Koleksi Umum', proposedPrice: '',
+        year: '', shelf: uploadForm.shelf,
+      });
+      setUploadFiles({ pdf: null, cover: null });
+      e.target.reset();
+      successSound();
+      onToast(`“${uploadForm.title.trim()}” terkirim dan menunggu moderasi admin. Buku belum tampil di rak.`);
+    } catch (err) {
+      const message = err?.message || 'Upload gagal. Coba lagi sebentar.';
+      setAdminError(message);
+      onToast(message);
+    } finally {
+      setBusy('');
+    }
   }
 
-  function handleBorrow(e) {
+  async function handleBorrow(e) {
     e.preventDefault();
+    if (busy) return;
     if (items.length === 0) {
-      onToast('Daftar pinjam masih kosong, ambil buku dari rak dulu');
+      onToast('Daftar pinjam masih kosong, ambil buku dari rak dulu.');
       return;
     }
     if (!borrowForm.nama.trim() || !borrowForm.nim.trim()) {
-      onToast('Nama dan NIM wajib diisi');
+      onToast('Nama dan NIM wajib diisi.');
       return;
     }
-    addLoan({
-      nama: borrowForm.nama,
-      nim: borrowForm.nim,
-      tanggal: new Date().toISOString().slice(0, 10),
-      books: items,
-      nomor: Math.floor(1000 + Math.random() * 9000),
-    });
-    clearBooks();
-    setBorrowForm({ nama: '', nim: '' });
+    setBusy('pinjam');
+    setAdminError('');
+    try {
+      const loan = await addLoan({
+        nama: borrowForm.nama.trim(),
+        nim: borrowForm.nim.trim(),
+        tanggal: new Date().toISOString().slice(0, 10),
+        loanDays: Number(settings.loanDays) || 14,
+        books: items,
+      });
+      clearBooks();
+      setBorrowForm({ nama: user?.name || '', nim: '' });
+      setLastLoan(loan || null);
+      successSound();
+      onToast(loan?.id
+        ? `Peminjaman berhasil. Nomor pinjaman: ${loan.id}. Selamat membaca!`
+        : 'Peminjaman berhasil dicatat. Selamat membaca!');
+      Promise.resolve(refreshLoans?.()).catch(() => {});
+    } catch (err) {
+      const message = err?.message || 'Peminjaman gagal disimpan. Coba lagi sebentar.';
+      setAdminError(message);
+      onToast(message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function handleFineScan() {
+    if (!fineQris || busy) return;
+    const amount = loanFineAmount(fineQris, settings.finePerDay);
+    setBusy('denda');
+    setAdminError('');
+    try {
+      if (requestFineVerification) {
+        await requestFineVerification(fineQris, amount);
+      } else if (borrow.payFine) {
+        // Cadangan kontrak lama: makna tetap menunggu verifikasi admin.
+        await borrow.payFine(fineQris, amount);
+      } else {
+        throw new Error('Layanan verifikasi denda belum tersedia. Coba lagi sebentar.');
+      }
+      setFinePendingIds((prev) => [...new Set([...prev, fineQris.id])]);
+      setFineQris(null);
+      successSound();
+      onToast('Pembayaran denda terkirim. Status: Menunggu Verifikasi Admin.');
+      Promise.resolve(refreshLoans?.()).catch(() => {});
+    } catch (err) {
+      const message = err?.message || 'Pengiriman verifikasi denda gagal. Coba lagi sebentar.';
+      setAdminError(message);
+      onToast(message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function handleReturn(loan) {
+    if (busy) return;
+    setBusy(`kembali-${loan.id}`);
+    setAdminError('');
+    try {
+      await returnLoan(loan.id);
+      successSound();
+      onToast('Buku diterima kembali oleh admin ✓');
+      Promise.resolve(refreshLoans?.()).catch(() => {});
+    } catch (err) {
+      const message = err?.message || 'Pengembalian gagal disimpan. Coba lagi sebentar.';
+      setAdminError(message);
+      onToast(message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  function goToOrders() {
+    try { localStorage.setItem('perpuskita-dashboard-section', 'orders'); } catch { /* abaikan */ }
+    setAdminOpen(false);
+    onNavigate?.('dashboard');
+  }
+
+  function handleBuy() {
+    if (!selected) return;
+    // Harga final (termasuk override admin) ikut dikirim apa adanya.
+    addToCart({ ...selected, price: selectedPrice });
     successSound();
-    onToast('Peminjaman diproses admin. Selamat membaca!');
+    onToast(`“${selected.title}” ditambahkan. Lanjutkan pembayaran di Pesanan Saya.`);
+    goToOrders();
   }
 
   return (
@@ -325,13 +551,59 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
       </p>
 
       {status === 'loading' && <LoadingSkeleton />}
-      {catalogWarning && <p role="status">Sebagian katalog belum tersedia. Muat ulang untuk mencoba lagi.</p>}
+      {catalogWarning && (
+        <p role="status">
+          Katalog Open Library sedang tidak tersedia dan belum ada cache katalog.
+          Rak Koleksi Baru tetap bisa dijelajahi; muat ulang untuk mencoba lagi.
+        </p>
+      )}
       {status === 'error' && (
         <ErrorState message={errorMsg} onRetry={() => window.location.reload()} />
       )}
 
-      <div className={`room3d-wrap walk-wrap${pseudoFull ? ' pseudo-fullscreen' : ''}`} ref={wrapRef}>
-        <div ref={mountRef} className="room3d-canvas" />
+      <div
+        className={`room3d-wrap walk-wrap${pseudoFull ? ' pseudo-fullscreen' : ''}`}
+        ref={wrapRef}
+        style={pseudoFull ? {
+          position: 'fixed', inset: 0, zIndex: 9999, width: '100%',
+          height: '100dvh', minHeight: 0, maxWidth: 'none', margin: 0,
+          borderRadius: 0, overflow: 'hidden', background: '#123f33',
+          boxSizing: 'border-box',
+        } : {
+          position: 'relative', width: '100%', height: 'min(72dvh, 640px)',
+          minHeight: 420, overflow: 'hidden', background: '#123f33',
+        }}
+      >
+        <style>{`
+          .room3d-wrap .room3d-canvas { position: absolute; inset: 0; overflow: hidden; }
+          .room3d-wrap .room3d-canvas canvas {
+            display: block; width: 100% !important; height: 100% !important;
+            touch-action: none;
+          }
+          .room3d-wrap .walk-hud {
+            position: absolute; left: 0.6rem; right: 0.6rem; top: 0.6rem;
+            z-index: 9; max-height: 42%; overflow-y: auto; pointer-events: none;
+          }
+          .room3d-wrap .walk-hud button,
+          .room3d-wrap .walk-hud input,
+          .room3d-wrap .walk-hud form { pointer-events: auto; }
+          .room3d-wrap .walk-crosshair,
+          .room3d-wrap .walk-zone,
+          .room3d-wrap .walk-aim { pointer-events: none; }
+          .room3d-wrap .walk-touch {
+            position: absolute; right: 0.6rem; bottom: 0.6rem; z-index: 10;
+            max-width: calc(100% - 1.2rem); box-sizing: border-box;
+          }
+          .room3d-wrap .admin-panel,
+          .room3d-wrap .reader-panel {
+            border: 1px solid #c9a24b; background: #123f33; color: #f7efdb;
+          }
+        `}</style>
+        <div
+          ref={mountRef}
+          className="room3d-canvas"
+          style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}
+        />
       <div className="walk-hud">
         <button
           type="button"
@@ -454,7 +726,7 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
             </button>
             <h2>{selected.title}</h2>
             <p className="reader-meta">
-              {selected.authors.join(', ') || 'Penulis tidak diketahui'}
+              {(selected.authors || []).join(', ') || 'Penulis tidak diketahui'}
               {selected.year ? ` · ${selected.year}` : ''}
               {selected.shelfLabel ? ` · ${selected.shelfLabel}` : ''}
             </p>
@@ -467,16 +739,16 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
               description={selectedDesc}
               autoOpen
             />
-            {!isFreeBook(selected) && (
+            {!selectedFree && (
               <p className="reader-paid-note">
-                Buku berbayar ({formatRupiah(bookPrice(selected))}) — hanya bisa
+                Buku berbayar ({formatRupiah(selectedPrice)}) — hanya bisa
                 dibaca di perpustakaan, tidak bisa dibawa/dipinjam. Untuk memiliki,
                 datang ke penjaga di Meja Admin dan beli di sana (khusus yang sudah
                 punya akun).
               </p>
             )}
             <div className="book-actions reader-actions">
-              {!isFreeBook(selected) ? (
+              {!selectedFree ? (
                 <button
                   type="button"
                   className="btn btn-primary"
@@ -511,7 +783,7 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
                 {user && isBorrowed(selected.id) ? 'Sudah di Daftar Pinjam ✓' : '+ Daftar Pinjam'}
               </button>
               )}
-              {isFreeBook(selected) && (
+              {selectedFree && (
                 <button
                   type="button"
                   className="btn btn-ghost"
@@ -600,7 +872,7 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
                 ['upload', '↑ Terbitkan / Upload'],
                 ['pinjam', `Pinjam (${items.length})`],
                 ['denda', 'Rp Bayar Denda'],
-                ['kembali', `↩ Balikin (${loans.length})`],
+                ['kembali', `↩ Balikin (${activeLoans.length})`],
                 ['beli', 'Beli Buku'],
               ].map(([key, label]) => (
                 <button
@@ -616,14 +888,25 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
               ))}
             </div>
 
+            {(adminError || loansError) && (
+              <p role="alert" style={{ color: '#ffd9a8', fontWeight: 700 }}>
+                {adminError || loansError}
+              </p>
+            )}
+
             {adminTab === 'upload' && (
               <form className="admin-form" onSubmit={handleUpload}>
+                <p>
+                  Buku yang kamu upload <strong>menunggu moderasi admin</strong> dulu
+                  dan belum tampil di rak sampai disetujui.
+                </p>
                 <label>
                   Judul buku
                   <input
                     value={uploadForm.title}
                     onChange={(e) => setUploadForm({ ...uploadForm, title: e.target.value })}
                     placeholder="Contoh: Belajar React untuk Pemula"
+                    required
                   />
                 </label>
                 <label>
@@ -632,6 +915,26 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
                     value={uploadForm.authors}
                     onChange={(e) => setUploadForm({ ...uploadForm, authors: e.target.value })}
                     placeholder="Contoh: Andi, Budi"
+                    required
+                  />
+                </label>
+                <label>
+                  Kategori
+                  <input
+                    value={uploadForm.category}
+                    onChange={(e) => setUploadForm({ ...uploadForm, category: e.target.value })}
+                    placeholder="Contoh: Pemrograman"
+                  />
+                </label>
+                <label>
+                  Harga ajuan (Rp, isi 0 bila gratis)
+                  <input
+                    value={uploadForm.proposedPrice}
+                    onChange={(e) => setUploadForm({ ...uploadForm, proposedPrice: e.target.value })}
+                    placeholder="Contoh: 50000"
+                    inputMode="numeric"
+                    min="0"
+                    type="number"
                   />
                 </label>
                 <label>
@@ -644,7 +947,23 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
                   />
                 </label>
                 <label>
-                  Taruh di rak mana?
+                  File PDF buku (opsional)
+                  <input
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    onChange={(e) => setUploadFiles({ ...uploadFiles, pdf: e.target.files?.[0] || null })}
+                  />
+                </label>
+                <label>
+                  Sampul buku (opsional)
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => setUploadFiles({ ...uploadFiles, cover: e.target.files?.[0] || null })}
+                  />
+                </label>
+                <label>
+                  Usulan rak setelah disetujui
                   <select
                     value={uploadForm.shelf}
                     onChange={(e) => setUploadForm({ ...uploadForm, shelf: e.target.value })}
@@ -658,14 +977,13 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
                     <option value="sastra">Blok Belakang · Sastra</option>
                   </select>
                 </label>
-                <button type="submit" className="btn btn-primary btn-large">
-                  Terbitkan & Taruh di Rak Pilihan
+                <button
+                  type="submit"
+                  className="btn btn-primary btn-large"
+                  disabled={busy === 'upload'}
+                >
+                  {busy === 'upload' ? 'Mengirim untuk moderasi…' : 'Kirim untuk Moderasi Admin'}
                 </button>
-                {customBooks.length > 0 && (
-                  <p className="book-meta">
-                    Koleksi hasil upload: {customBooks.map((b) => b.title).join(' · ')}
-                  </p>
-                )}
               </form>
             )}
 
@@ -702,47 +1020,106 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
                     inputMode="numeric"
                   />
                 </label>
-                <button type="submit" className="btn btn-primary btn-large">
-                  Proses Peminjaman (7 hari)
+                <button
+                  type="submit"
+                  className="btn btn-primary btn-large"
+                  disabled={busy === 'pinjam'}
+                >
+                  {busy === 'pinjam'
+                    ? 'Menyimpan peminjaman…'
+                    : `Proses Peminjaman (${Number(settings.loanDays) || 14} hari)`}
                 </button>
+                {lastLoan?.id && (
+                  <p role="status">
+                    Nomor pinjaman terakhir: <strong>{lastLoan.id}</strong>
+                    {lastLoan.tanggalKembali
+                      ? ` · kembali ${new Date(lastLoan.tanggalKembali).toLocaleDateString('id-ID')}`
+                      : ''}
+                  </p>
+                )}
               </form>
             )}
 
             {adminTab === 'denda' && (
               <div className="admin-form">
-                {loans.filter((l) => loanFine(l) > 0).length === 0 ? (
+                {fineLoans.length === 0 ? (
                   <p>Tidak ada denda keterlambatan. Semua pinjaman tepat waktu ✓</p>
                 ) : (
                   <ul className="admin-list">
-                    {loans.filter((l) => loanFine(l) > 0).map((loan) => (
-                      <li key={loan.id}>
-                        <span>
-                          <strong>{loan.books.map((b) => b.title).join(' · ')}</strong>
-                          <br />
-                          {loan.nama} ({loan.nim}) · denda{' '}
-                          <strong>{formatRupiah(loanFine(loan))}</strong>
-                        </span>
+                    {fineLoans.map((loan) => {
+                      const pending = loan.fineStatus === 'menunggu_verifikasi'
+                        || finePendingIds.includes(loan.id);
+                      return (
+                        <li key={loan.id}>
+                          <span>
+                            <strong>{loan.books.map((b) => b.title).join(' · ')}</strong>
+                            <br />
+                            {loan.nama} ({loan.nim}) · denda{' '}
+                            <strong>
+                              {formatRupiah(loanFineAmount(loan, settings.finePerDay))}
+                            </strong>
+                            {pending && <><br />Menunggu Verifikasi Admin</>}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={pending || Boolean(busy)}
+                            onClick={() => setFineQris(loan)}
+                          >
+                            {pending ? 'Menunggu Verifikasi Admin' : 'Bayar Denda'}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                <p className="book-meta">
+                  Tarif denda {formatRupiah(settings.finePerDay || 1000)} per hari
+                  keterlambatan. Setelah scan QRIS, admin memverifikasi pembayaranmu.
+                </p>
+                {fineQris && (
+                  <AppDialog label="Pembayaran denda QRIS" onClose={() => setFineQris(null)}>
+                    <div
+                      className="qris-modal-card"
+                      style={{
+                        textAlign: 'center', display: 'grid', gap: '0.8rem',
+                        justifyItems: 'center', padding: '1rem',
+                      }}
+                    >
+                      <h3 style={{ margin: 0 }}>Bayar Denda via QRIS</h3>
+                      <p style={{ margin: 0, fontSize: '1.35rem', fontWeight: 800 }}>
+                        {formatRupiah(loanFineAmount(fineQris, settings.finePerDay))}
+                      </p>
+                      <img
+                        src="/qris-perpuskita.png"
+                        alt="QRIS PerpusKita"
+                        style={{ width: 'min(280px, 80vw)', height: 'auto' }}
+                      />
+                      <p className="book-meta" style={{ margin: 0 }}>
+                        Scan QRIS di atas, lalu tekan Sudah Scan. Status pembayaran
+                        menjadi Menunggu Verifikasi Admin, bukan langsung lunas.
+                      </p>
+                      <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', justifyContent: 'center' }}>
+                        <button
+                          type="button"
+                          className="btn btn-ghost"
+                          disabled={busy === 'denda'}
+                          onClick={() => setFineQris(null)}
+                        >
+                          Batal
+                        </button>
                         <button
                           type="button"
                           className="btn btn-primary"
-                          onClick={() => setFineQris(loan)}
+                          disabled={busy === 'denda'}
+                          onClick={handleFineScan}
                         >
-                          Bayar Denda
+                          {busy === 'denda' ? 'Mengirim…' : 'Sudah Scan'}
                         </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <p className="book-meta">Tarif denda Rp1.000 per hari keterlambatan.</p>
-                {fineQris && <AppDialog label="Pembayaran denda QRIS" onClose={() => setFineQris(null)}>
-                    <div className="qris-modal-card">
-                      <p className="cart-total">{formatRupiah(loanFine(fineQris))}</p>
-                      <img src="/qris-perpuskita.png" alt="QRIS PerpusKita" />
-                      <div className="pay-loading" aria-label="Menunggu pembayaran" />
-                      <p className="book-meta">Menunggu pembayaran…</p>
-                      <button type="button" className="btn btn-ghost" onClick={() => setFineQris(null)}>Batal</button>
+                      </div>
                     </div>
-                  </AppDialog>}
+                  </AppDialog>
+                )}
               </div>
             )}
 
@@ -753,20 +1130,23 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
                     <p>
                       Buku yang kamu bawa: <strong>{selected.title}</strong>
                       <br />
-                      Harga: <strong>{formatRupiah(bookPrice(selected))}</strong>
+                      Harga: <strong>
+                        {selectedFree ? 'Gratis' : formatRupiah(selectedPrice)}
+                      </strong>
                     </p>
                     <button
                       type="button"
                       className="btn btn-primary btn-large"
-                      disabled={inCart(selected.id)}
-                      onClick={() => {
-                        addToCart(selected);
-                        successSound();
-                        onToast(`“${selected.title}” masuk Keranjang`);
-                      }}
+                      onClick={handleBuy}
                     >
-                      {inCart(selected.id) ? 'Sudah di Keranjang ✓' : 'Masukkan ke Keranjang'}
+                      Beli &amp; ke Pesanan Saya
                     </button>
+                    {inCart(selected.id) && (
+                      <p className="book-meta">
+                        Buku ini sudah ada di Pesanan Saya; tombol di atas
+                        membawamu ke sana untuk melanjutkan pembayaran.
+                      </p>
+                    )}
                   </>
                 ) : (
                   <p>
@@ -777,37 +1157,40 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
                 <button
                   type="button"
                   className="btn btn-ghost btn-large"
-                  onClick={() => onNavigate?.('cart')}
+                  onClick={goToOrders}
                 >
-                  Lihat Tab Keranjang
+                  Lihat Pesanan Saya
                 </button>
               </div>
             )}
 
             {adminTab === 'kembali' && (
               <div className="admin-form">
-                {loans.length === 0 ? (
+                {activeLoans.length === 0 ? (
                   <p>Tidak ada pinjaman aktif.</p>
                 ) : (
                   <ul className="admin-list">
-                    {loans.map((loan) => (
+                    {activeLoans.map((loan) => (
                       <li key={loan.id}>
                         <span>
                           <strong>{loan.books.map((b) => b.title).join(' · ')}</strong>
                           <br />
                           {loan.nama} ({loan.nim}) · kembali{' '}
                           {new Date(loan.tanggalKembali).toLocaleDateString('id-ID')}
+                          {loanFineAmount(loan, settings.finePerDay) > 0 && (
+                            <>
+                              {' '}· denda{' '}
+                              {formatRupiah(loanFineAmount(loan, settings.finePerDay))}
+                            </>
+                          )}
                         </span>
                         <button
                           type="button"
                           className="btn btn-ghost"
-                          onClick={() => {
-                            returnLoan(loan.id);
-                            successSound();
-                            onToast('Buku diterima kembali oleh admin ✓');
-                          }}
+                          disabled={busy === `kembali-${loan.id}`}
+                          onClick={() => handleReturn(loan)}
                         >
-                          Terima Kembali
+                          {busy === `kembali-${loan.id}` ? 'Menyimpan…' : 'Terima Kembali'}
                         </button>
                       </li>
                     ))}
@@ -830,7 +1213,7 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
 // initLibrary: membangun gedung perpustakaan 3D dan kendali
 // berjalan orang pertama. Mengembalikan fungsi cleanup.
 // ------------------------------------------------------------
-export function initLibrary(container, aisleBooks, customBooks, cb, apiRef, { initialPose } = {}) {
+export function initLibrary(container, aisleBooks, postedBooks, cb, apiRef, { initialPose, libraryName = 'PerpusKita', openHours = '08.00–20.00 WIB' } = {}) {
   // Tampilkan error 3D di layar (bukan hanya console) supaya
   // kegagalan tidak lagi berupa kotak gelap tanpa penjelasan.
   const showError = (msg) => {
@@ -844,8 +1227,9 @@ export function initLibrary(container, aisleBooks, customBooks, cb, apiRef, { in
   };
   const onWindowError = (e) => showError(e.message || 'error tidak dikenal');
   window.addEventListener('error', onWindowError);
-  const width = container.clientWidth;
-  const height = Math.max(460, Math.min(640, width * 0.66));
+  const width = container.clientWidth || container.parentElement?.clientWidth || 960;
+  const height = container.clientHeight
+    || Math.max(420, Math.min(640, width * 0.66));
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x241a10);
@@ -875,6 +1259,10 @@ export function initLibrary(container, aisleBooks, customBooks, cb, apiRef, { in
   // Warna sinematik seperti foto ruangan asli
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.42;
+  renderer.domElement.style.display = 'block';
+  renderer.domElement.style.width = '100%';
+  renderer.domElement.style.height = '100%';
+  renderer.domElement.style.touchAction = 'none';
   container.appendChild(renderer.domElement);
   renderer.domElement.addEventListener('webglcontextlost', (e) => {
     e.preventDefault();
@@ -902,6 +1290,14 @@ export function initLibrary(container, aisleBooks, customBooks, cb, apiRef, { in
   const pagesMat = new THREE.MeshLambertMaterial({ color: 0xf5edd8 });
   const colliders = []; // {minX,maxX,minZ,maxZ}
   const bookMeshes = [];
+  const shelfMeshes = [];
+  // Tandai mesh rak supaya klik di papan rak (celah antar-punggung
+  // buku) tetap dikenali sebagai area rak, bukan klik kosong.
+  function markShelf(mesh, shelfLabel) {
+    mesh.userData = { ...mesh.userData, isShelf: true, shelfLabel };
+    shelfMeshes.push(mesh);
+    return mesh;
+  }
   const textureLoader = new THREE.TextureLoader();
   textureLoader.setCrossOrigin('anonymous');
 
@@ -1080,7 +1476,11 @@ export function initLibrary(container, aisleBooks, customBooks, cb, apiRef, { in
     );
     mesh.castShadow = false; // buku tidak membuat bayangan: jauh lebih ringan
     mesh.receiveShadow = true;
-    mesh.userData = { book: { ...book, shelfLabel }, home: null, target: null, bookH, coverMat, coverLoaded: false };
+    mesh.name = `book:${book.id}`;
+    mesh.userData = {
+      book: { ...book, shelfLabel }, bookId: book.id, isBook: true,
+      shelfLabel, home: null, target: null, bookH, coverMat, coverLoaded: false,
+    };
     bookMeshes.push(mesh);
     return mesh;
   }
@@ -1091,12 +1491,12 @@ export function initLibrary(container, aisleBooks, customBooks, cb, apiRef, { in
     scene.add(group);
     const H = 4.75; // rak ditinggikan: 4 tingkat buku
     const D = 1.05; // rak dilebarkan (lebih dalam)
-    box(D, H, 0.16, wood, x, H / 2, zCenter - length / 2, group);
-    box(D, H, 0.16, wood, x, H / 2, zCenter + length / 2, group);
-    box(D + 0.18, 0.2, length + 0.3, wood, x, H + 0.1, zCenter, group);
-    box(0.1, H, length, woodDark, x, H / 2, zCenter, group);
+    markShelf(box(D, H, 0.16, wood, x, H / 2, zCenter - length / 2, group), aisle.label);
+    markShelf(box(D, H, 0.16, wood, x, H / 2, zCenter + length / 2, group), aisle.label);
+    markShelf(box(D + 0.18, 0.2, length + 0.3, wood, x, H + 0.1, zCenter, group), aisle.label);
+    markShelf(box(0.1, H, length, woodDark, x, H / 2, zCenter, group), aisle.label);
     const shelfYs = [0.28, 1.38, 2.48, 3.58];
-    shelfYs.forEach((y) => box(D, 0.12, length, wood, x, y, zCenter, group));
+    shelfYs.forEach((y) => markShelf(box(D, 0.12, length, wood, x, y, zCenter, group), aisle.label));
     colliders.push({
       minX: x - D / 2, maxX: x + D / 2,
       minZ: zCenter - length / 2, maxZ: zCenter + length / 2,
@@ -1168,7 +1568,7 @@ export function initLibrary(container, aisleBooks, customBooks, cb, apiRef, { in
   framedPhoto('/presiden.jpg', 1.15, 1.46, -2.3, 4.52, 15.74);
   framedPhoto('/wakil-presiden.jpg', 1.15, 1.46, 2.3, 4.52, 15.74);
   const welcomeSign = sign(
-    'SELAMAT DATANG DI PERPUSKITA',
+    `SELAMAT DATANG DI ${String(libraryName).toUpperCase()}`,
     9.4, 0.78, '#155446', '#ffffff',
   );
   welcomeSign.position.set(0, 3.28, 15.72);
@@ -1198,6 +1598,7 @@ export function initLibrary(container, aisleBooks, customBooks, cb, apiRef, { in
 
   // Area ADMIN di dekat pintu masuk (kanan) + rak Koleksi Baru (kiri)
   const adminDesk = box(3.6, 1.08, 1.15, wood, 8.6, 0.54, 12.6, scene, true);
+  adminDesk.userData = { isAdminDesk: true, shelfLabel: 'Meja Admin / Sirkulasi' };
   box(3.9, 0.12, 1.4, woodDark, 8.6, 1.14, 12.6);
   const adminSign = sign('ADMIN · SIRKULASI', 4.4, 0.8, '#155446', '#ffffff');
   adminSign.position.set(8.6, 3.1, 13.25);
@@ -1212,11 +1613,11 @@ export function initLibrary(container, aisleBooks, customBooks, cb, apiRef, { in
   returnSign.rotation.y = Math.PI;
   scene.add(returnSign);
 
-  // Rak Koleksi Baru (hasil upload admin)
-  box(4.4, 3.6, 0.16, wood, -8.6, 1.8, 15.55, scene, false);
-  [0.3, 1.25, 2.2, 3.15].forEach((y) => box(4.4, 0.12, 0.85, wood, -8.6, y, 15.2));
-  box(0.16, 3.6, 0.85, wood, -10.8, 1.8, 15.2);
-  box(0.16, 3.6, 0.85, wood, -6.4, 1.8, 15.2);
+  // Rak Koleksi Baru (buku database yang sudah disetujui admin)
+  markShelf(box(4.4, 3.6, 0.16, wood, -8.6, 1.8, 15.55, scene, false), 'Rak Koleksi Baru');
+  [0.3, 1.25, 2.2, 3.15].forEach((y) => markShelf(box(4.4, 0.12, 0.85, wood, -8.6, y, 15.2), 'Rak Koleksi Baru'));
+  markShelf(box(0.16, 3.6, 0.85, wood, -10.8, 1.8, 15.2), 'Rak Koleksi Baru');
+  markShelf(box(0.16, 3.6, 0.85, wood, -6.4, 1.8, 15.2), 'Rak Koleksi Baru');
   colliders.push({ minX: -10.9, maxX: -6.3, minZ: 14.7, maxZ: 15.65 });
   const newSign = sign('KOLEKSI BARU', 3.6, 0.62, '#1d6f5c', '#ffffff');
   newSign.position.set(-8.6, 3.95, 14.72);
@@ -1235,7 +1636,7 @@ export function initLibrary(container, aisleBooks, customBooks, cb, apiRef, { in
     umum: { label: 'Rak Koleksi Umum', x: -3.4, side: 1, back: true },
     sastra: { label: 'Rak Sastra', x: 3.4, side: -1, back: true },
   };
-  function placeCustomBook(book) {
+  function placePostedBook(book) {
     const shelfKey = SHELF_SPOTS[book.shelf] ? book.shelf : 'koleksi-baru';
     const spot = SHELF_SPOTS[shelfKey];
     const slot = shelfSlots[shelfKey] || 0;
@@ -1263,7 +1664,7 @@ export function initLibrary(container, aisleBooks, customBooks, cb, apiRef, { in
     mesh.userData.home = { pos: mesh.position.clone(), rotY: mesh.rotation.y };
     scene.add(mesh);
   }
-  customBooks.forEach(placeCustomBook);
+  (postedBooks || []).forEach(placePostedBook);
 
   // Pohon kecil hiasan di setiap sudut ruangan
   function cornerTree(x, z) {
@@ -1425,7 +1826,7 @@ export function initLibrary(container, aisleBooks, customBooks, cb, apiRef, { in
     });
     boardTex.needsUpdate = true;
   }
-  drawBoard(['Selamat datang di', 'PerpusKita', 'Jam buka 08.00 - 21.00']);
+  drawBoard(['Selamat datang di', libraryName, `Jam buka ${openHours}`, 'Selamat membaca!']);
   const board = new THREE.Mesh(
     new THREE.PlaneGeometry(2.5, 1.56),
     new THREE.MeshBasicMaterial({ map: boardTex }),
@@ -1486,10 +1887,11 @@ export function initLibrary(container, aisleBooks, customBooks, cb, apiRef, { in
 
   // ---------- Kendali berjalan ----------
   const keys = {};
+  let seated = false;
   let flying = null;
   let tour = null;
   const raycaster = new THREE.Raycaster();
-  raycaster.far = 4.2;
+  raycaster.far = 5.5;
 
   function sendHome(mesh) {
     mesh.userData.target = {
@@ -1502,7 +1904,8 @@ export function initLibrary(container, aisleBooks, customBooks, cb, apiRef, { in
     bookPullSound();
     if (!mesh.userData.coverLoaded) {
       mesh.userData.coverLoaded = true;
-      const url = coverUrl(mesh.userData.book.coverId, 'M');
+      const url = mesh.userData.book.coverUrl
+        || coverUrl(mesh.userData.book.coverId, 'M');
       if (url) {
         textureLoader.load(url, (tex) => {
           tex.colorSpace = THREE.SRGBColorSpace;
@@ -1520,26 +1923,110 @@ export function initLibrary(container, aisleBooks, customBooks, cb, apiRef, { in
     mesh.userData.target = { pos: front, rotY: player.yaw + Math.PI, scale: 0.85 };
     cb.onSelect(mesh.userData.book);
   }
-  const centerVec = new THREE.Vector2(0, 0);
-  function aimedObject() {
-    raycaster.setFromCamera(centerVec, camera);
-    // Saring dulu buku dalam radius 5m — raycast ke ratusan buku
+  // Bidik tengah layar dengan toleransi kecil di sekitar crosshair:
+  // punggung buku itu tipis, satu sinar persis tengah mudah meleset
+  // beberapa piksel sehingga panel baca terasa tidak bisa terpicu.
+  const AIM_OFFSETS = [
+    [0, 0], [0.035, 0], [-0.035, 0], [0, 0.035], [0, -0.035],
+    [0.07, 0], [-0.07, 0], [0, 0.07], [0, -0.07],
+  ];
+  const aimVec = new THREE.Vector2();
+  const worldPos = new THREE.Vector3();
+  function nearBooks() {
+    // Saring dulu buku dalam radius wajar — raycast ke ratusan buku
     // setiap frame adalah penyebab patah-patah yang tersembunyi.
-    const near = bookMeshes.filter(
-      (m) => m.position.distanceToSquared(player.pos) < 25,
-    );
-    near.push(adminDesk);
-    const hits = raycaster.intersectObjects(near);
-    return hits[0]?.object || null;
+    // Buku yang sedang dibawa (flying) dikecualikan agar tidak
+    // menghalangi bidikan ke rak/meja di belakangnya.
+    return bookMeshes.filter((m) => {
+      if (m === flying || !m.visible) return false;
+      m.getWorldPosition(worldPos);
+      return worldPos.distanceToSquared(player.pos) < 36;
+    });
   }
-  function interact() {
-    const obj = aimedObject();
-    if (!obj) return;
-    if (obj === adminDesk) {
-      cb.onAdmin();
+  function aimedObject(center = [0, 0]) {
+    const near = nearBooks();
+    near.push(adminDesk);
+    for (const [ox, oy] of AIM_OFFSETS) {
+      aimVec.set(center[0] + ox, center[1] + oy);
+      raycaster.setFromCamera(aimVec, camera);
+      const hits = raycaster.intersectObjects(near);
+      if (hits[0]?.object) return hits[0].object;
+    }
+    return null;
+  }
+  // Cadangan kokoh: buku terdekat dalam radius, tanpa syarat dot
+  // ketat. Dulu dot >= 0.8 membuat Ambil/klik gagal diam-diam
+  // begitu arah pandang meleset >37 derajat dari buku terdekat,
+  // padahal pemain sudah berdiri di depan rak yang terisi.
+  const camDir = new THREE.Vector3();
+  function bookCandidates() {
+    return bookMeshes
+      .filter((mesh) => mesh !== flying && mesh.visible && mesh.userData?.book)
+      .map((mesh) => {
+        // Posisi rumah di rak stabil; buku yang sedang kembali
+        // tidak dihitung dari posisi terbangnya.
+        let position = mesh.userData.home?.pos;
+        if (!position) {
+          position = new THREE.Vector3();
+          mesh.getWorldPosition(position);
+        }
+        return { id: mesh.userData.book.id, position, mesh };
+      });
+  }
+  function nearestBookMesh(origin, radius, minDot = -1) {
+    camera.getWorldDirection(camDir);
+    const found = findNearestBook({
+      origin, direction: camDir, books: bookCandidates(), radius, minDot,
+    });
+    return found?.mesh || null;
+  }
+  let lastNoBookToastAt = 0;
+  function toastNoBook() {
+    const now = performance.now();
+    if (now - lastNoBookToastAt < 1200) return;
+    lastNoBookToastAt = now;
+    cb.onToast?.(bookMeshes.length
+      ? 'Dekati rak buku dulu, lalu klik buku atau tekan Ambil.'
+      : 'Dekati rak buku dulu — rak belum terisi, muat ulang halaman untuk memuat katalog.');
+  }
+  // Satu sinar persis di titik klik, termasuk mesh rak: klik di
+  // papan rak / celah antar-buku harus dikenali, bukan meleset.
+  function raycastAt(point, objects) {
+    aimVec.set(point[0], point[1]);
+    raycaster.setFromCamera(aimVec, camera);
+    return raycaster.intersectObjects(objects)[0] || null;
+  }
+  function interact(point) {
+    if (cb.isInteractionBlocked?.()) return;
+    if (point) {
+      const hit = raycastAt(point, [...nearBooks(), ...shelfMeshes, adminDesk]);
+      if (hit?.object === adminDesk) { cb.onAdmin(); return; }
+      if (hit?.object?.userData?.isBook) { takeBook(hit.object); return; }
+      if (hit?.object?.userData?.isShelf) {
+        // Buku terdekat dari titik kena rak; bila titik itu di
+        // ujung rak yang kosong, cadangan buku terdekat kamera.
+        const mesh = nearestBookMesh(hit.point, 3.5)
+          || nearestBookMesh(camera.position, 4.5);
+        if (mesh) takeBook(mesh); else toastNoBook();
+        return;
+      }
+      // Meleset dari rak/buku: toleransi kecil di sekitar titik
+      // klik (punggung buku tipis), lalu buku terdekat dari
+      // kamera dengan dot longgar supaya klik dekat rak terisi
+      // tetap membuka panel baca.
+      const tolerant = aimedObject(point);
+      if (tolerant === adminDesk) { cb.onAdmin(); return; }
+      if (tolerant?.userData?.isBook) { takeBook(tolerant); return; }
+      const near = nearestBookMesh(camera.position, 4.5, -0.35);
+      if (near) takeBook(near); else toastNoBook();
       return;
     }
-    takeBook(obj);
+    // Tombol Ambil / tombol E: meja admin yang sedang dibidik
+    // tetap membuka layanan; selain itu buku terdekat radius 4,5
+    // menang tanpa syarat arah pandang yang ketat.
+    if (aimedObject() === adminDesk) { cb.onAdmin(); return; }
+    const mesh = nearestBookMesh(camera.position, 4.5);
+    if (mesh) takeBook(mesh); else toastNoBook();
   }
 
   apiRef.current = {
@@ -1554,7 +2041,7 @@ export function initLibrary(container, aisleBooks, customBooks, cb, apiRef, { in
     setCarriedVisible(visible) {
       if (flying) flying.visible = visible;
     },
-    addCustomBook: placeCustomBook,
+    addPostedBook: placePostedBook,
     setNight(night) {
       ambient.intensity = night ? 0.32 : 1.28;
       ambient.color.set(night ? 0x8fa3cc : 0xffe9c4);
@@ -1585,9 +2072,13 @@ export function initLibrary(container, aisleBooks, customBooks, cb, apiRef, { in
       marker.visible = false;
     },
     sit() {
-      player.pos.set(12.95, 1.18, 0);
+      // Duduk di sofa sudut baca menghadap ruangan (-X): posisi di
+      // tepi depan sofa, tinggi mata duduk, framing lurus ke rak.
+      seated = true;
+      velocity.set(0, 0, 0);
+      player.pos.set(12.82, 1.24, 0);
       player.yaw = Math.PI / 2;
-      player.pitch = -0.04;
+      player.pitch = -0.03;
     },
     setBoard: drawBoard,
     startTour() {
@@ -1606,20 +2097,29 @@ export function initLibrary(container, aisleBooks, customBooks, cb, apiRef, { in
 
   function onKeyDown(e) {
     const target = e.target;
-    if (target instanceof HTMLElement &&
-        (target.isContentEditable || target.closest('input, textarea, select, button, [role="button"]'))) {
+    const inField = target instanceof HTMLElement &&
+      (target.isContentEditable || target.closest('input, textarea, select'));
+    if (inField) {
       if (e.key === 'Escape' && tour) {
         tour = null;
         cb.onTourEnd();
       }
       return;
     }
+    // Fokus boleh tetap di tombol HUD: E tetap harus memicu interaksi
+    // (dulu E mati setelah klik tombol mana pun). Enter di tombol
+    // dibiarkan sebagai klik tombol itu sendiri.
+    const onButton = target instanceof HTMLElement &&
+      target.closest('button, [role="button"]');
     keys[e.key.toLowerCase()] = true;
     if (e.key === 'Escape' && tour) {
       tour = null;
       cb.onTourEnd();
     }
-    if ((e.key.toLowerCase() === 'e' || e.key === 'Enter') && !tour) interact();
+    if (!e.repeat && !tour &&
+        (e.key.toLowerCase() === 'e' || (e.key === 'Enter' && !onButton))) {
+      interact();
+    }
     if (e.key.startsWith('Arrow')) e.preventDefault();
   }
   function onKeyUp(e) {
@@ -1628,28 +2128,67 @@ export function initLibrary(container, aisleBooks, customBooks, cb, apiRef, { in
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
 
-  // Seret mouse / sentuh untuk melihat sekeliling; klik untuk ambil
+  // Seret mouse / sentuh untuk melihat sekeliling; klik untuk ambil.
+  // Klik = gerakan pointer kecil dari titik awal (jarak Euclid,
+  // bukan jumlah gerakan kumulatif yang mudah melewati ambang
+  // hanya karena jitter tangan), dan kamera tidak berputar
+  // selama gerakan masih di zona mati klik supaya sinar klik
+  // mengenai persis buku yang dilihat saat pointer ditekan.
   let dragging = null;
+  const CLICK_MAX_DIST = 10;
   function onPointerDown(e) {
-    dragging = { x: e.clientX, y: e.clientY, moved: 0 };
+    if (e.isPrimary === false) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    // Klik/seret di area HUD yang bukan kontrol tetap sampai ke scene:
+    // hanya tombol/input/panel yang menahan pointer untuk dirinya.
+    const target = e.target;
+    if (target instanceof HTMLElement && target.closest(
+      'button, input, select, textarea, a, [role="dialog"], .admin-float, .carry-chip, .walk-touch',
+    )) return;
+    dragging = {
+      id: e.pointerId, startX: e.clientX, startY: e.clientY,
+      x: e.clientX, y: e.clientY, maxDist: 0,
+    };
   }
   function onPointerMove(e) {
-    if (!dragging) return;
+    if (!dragging || e.pointerId !== dragging.id) return;
     const dx = e.clientX - dragging.x;
     const dy = e.clientY - dragging.y;
-    dragging.moved += Math.abs(dx) + Math.abs(dy);
     dragging.x = e.clientX;
     dragging.y = e.clientY;
+    dragging.maxDist = Math.max(
+      dragging.maxDist,
+      Math.hypot(e.clientX - dragging.startX, e.clientY - dragging.startY),
+    );
+    if (dragging.maxDist <= CLICK_MAX_DIST) return; // zona mati klik
     player.yaw -= dx * 0.0042;
-    player.pitch = THREE.MathUtils.clamp(player.pitch - dy * 0.0035, -1.1, 1.1);
+    player.pitch = THREE.MathUtils.clamp(player.pitch - dy * 0.0035, -0.95, 0.95);
   }
-  function onPointerUp() {
-    if (dragging && dragging.moved < 6 && !tour) interact();
+  function onPointerUp(e) {
+    if (!dragging || e.pointerId !== dragging.id) return;
+    const dist = Math.max(
+      dragging.maxDist,
+      Math.hypot(e.clientX - dragging.startX, e.clientY - dragging.startY),
+    );
+    const { startX, startY } = dragging;
     dragging = null;
+    if (dist <= CLICK_MAX_DIST && !tour) {
+      const rect = pointerHost.getBoundingClientRect();
+      const x = rect.width ? ((startX - rect.left) / rect.width) * 2 - 1 : 0;
+      const y = rect.height ? -(((startY - rect.top) / rect.height) * 2 - 1) : 0;
+      interact([x, y]);
+    }
   }
-  renderer.domElement.addEventListener('pointerdown', onPointerDown);
+  function onPointerCancel(e) {
+    if (dragging && e.pointerId === dragging.id) dragging = null;
+  }
+  // Dengarkan di wadah (bukan hanya canvas) supaya overlay HUD
+  // transparan tidak menelan klik untuk mengambil buku.
+  const pointerHost = container.parentElement || renderer.domElement;
+  pointerHost.addEventListener('pointerdown', onPointerDown);
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', onPointerCancel);
 
   // Tombol sentuh berjalan
   const touchButtons = container.parentElement?.querySelectorAll('[data-move]') || [];
@@ -1678,17 +2217,25 @@ export function initLibrary(container, aisleBooks, customBooks, cb, apiRef, { in
   window.addEventListener('blur', clearMovement);
 
   function onResize() {
-    const w = container.clientWidth;
-    const h = container.clientHeight || Math.max(460, Math.min(640, w * 0.66));
+    const rect = container.getBoundingClientRect();
+    const w = Math.max(1, Math.round(rect.width || container.clientWidth));
+    const h = Math.max(1, Math.round(
+      rect.height || container.clientHeight
+        || Math.max(420, Math.min(640, w * 0.66)),
+    ));
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    renderer.setSize(w, h);
+    // updateStyle=false + CSS 100%: canvas selalu tepat mengisi wadah
+    // (tidak bergeser/terpotong) di mode biasa maupun layar penuh.
+    renderer.setSize(w, h, false);
   }
   window.addEventListener('resize', onResize);
+  window.visualViewport?.addEventListener('resize', onResize);
   // Canvas mengikuti ukuran wadahnya: layar penuh, rotasi HP,
   // dan perubahan lebar jendela semuanya responsif.
   const resizeObserver = new ResizeObserver(onResize);
   resizeObserver.observe(container);
+  if (container.parentElement) resizeObserver.observe(container.parentElement);
   onResize();
 
   function collide(pos) {
@@ -1777,9 +2324,24 @@ export function initLibrary(container, aisleBooks, customBooks, cb, apiRef, { in
       // tidak lagi berhenti/mulai secara patah-patah.
       const accel = 1 - Math.exp(-10 * dt);
       velocity.lerp(tmpMove, accel);
-      if (velocity.lengthSq() > 0.0004) {
-        player.pos.addScaledVector(velocity, dt);
-        collide(player.pos);
+      const wantsMove = tmpMove.lengthSq() > 0;
+      if (seated && wantsMove) {
+        // Berdiri dulu di depan sofa sebelum berjalan, supaya kamera
+        // tidak tersangkut/didorong geometri sofa.
+        seated = false;
+        player.pos.set(12.0, 1.65, player.pos.z);
+        velocity.set(0, 0, 0);
+      }
+      if (!seated && velocity.lengthSq() > 0.0004) {
+        // Langkah kecil + tabrakan tiap langkah: kamera tidak bisa
+        // menembus/masuk geometri rak walau berlari (Shift).
+        const steps = Math.max(1, Math.ceil((velocity.length() * dt) / 0.12));
+        for (let step = 0; step < steps; step += 1) {
+          player.pos.addScaledVector(velocity, dt / steps);
+          collide(player.pos);
+          collide(player.pos);
+        }
+        player.pos.y = 1.65;
       }
       // Goyangan kepala halus saat berjalan + FOV melebar saat berlari
       const speedNow = velocity.length();
@@ -1890,7 +2452,8 @@ export function initLibrary(container, aisleBooks, customBooks, cb, apiRef, { in
     }
 
     // Petunjuk bidikan + nama zona (cek bidikan tiap 3 frame saja)
-    const aimed = tour || frameCount % 3 !== 0 ? null : aimedObject();
+    const aimed = tour || frameCount % 3 !== 0 || cb.isInteractionBlocked?.()
+      ? null : aimedObject();
     if (frameCount % 3 === 0) {
     const aimText = !aimed
       ? ''
@@ -1923,9 +2486,12 @@ export function initLibrary(container, aisleBooks, customBooks, cb, apiRef, { in
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup', onKeyUp);
     window.removeEventListener('blur', clearMovement);
+    pointerHost.removeEventListener('pointerdown', onPointerDown);
     window.removeEventListener('pointermove', onPointerMove);
     window.removeEventListener('pointerup', onPointerUp);
+    window.removeEventListener('pointercancel', onPointerCancel);
     window.removeEventListener('resize', onResize);
+    window.visualViewport?.removeEventListener('resize', onResize);
     resizeObserver.disconnect();
     touchHandlers.forEach(([btn, on, off]) => {
       btn.removeEventListener('pointerdown', on);
