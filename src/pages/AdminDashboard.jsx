@@ -54,7 +54,7 @@ const ICONS = {
 };
 
 const normText = (v) => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
-const tanggal = (v) => (v ? new Date(v).toLocaleDateString('id-ID') : '-');
+const tanggal = (v) => (v ? new Date(v).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '-');
 const tanggalJam = (v) => (v ? new Date(v).toLocaleString('id-ID') : '-');
 
 export default function AdminDashboard({ onNavigate, onToast }) {

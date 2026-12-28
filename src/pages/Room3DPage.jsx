@@ -30,7 +30,7 @@ import { loadAisles } from '../utils/loadAisles.js';
 import { createLatestRequest } from '../utils/latestRequest.js';
 import { bookPullSound, isMuted, setMuted, successSound } from '../services/sounds.js';
 import { findNearestBook } from '../services/nearestBook.js';
-import { bookMatchesLocate } from '../services/locateBook.js';
+import { findLocateBook } from '../services/locateBook.js';
 
 const AISLES = [
   { subject: 'programming', label: 'Blok A · Pemrograman' },
@@ -547,9 +547,11 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
         melihat, <strong>klik / E</strong> untuk mengambil buku, <strong>Shift</strong> untuk berlari.
       </p>
       <p className="center">
-        <button type="button" className="btn btn-primary" onClick={toggleFullscreen}>
-          {isFullscreen ? '✕ Keluar Layar Penuh' : '⛶ Layar Penuh'}
-        </button>
+        {!isFullscreen && (
+          <button type="button" className="btn btn-primary" onClick={toggleFullscreen}>
+            ⛶ Layar Penuh
+          </button>
+        )}
       </p>
 
       {status === 'loading' && <LoadingSkeleton />}
@@ -684,13 +686,15 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
           {catalogTitles.map((t) => <option key={t} value={t} />)}
         </datalist>
         <button type="submit" className="btn btn-primary">Tunjukkan</button>
-        <button
-          type="button"
-          className="btn btn-ghost"
-          onClick={() => { apiRef.current?.clearLocate(); setLocateQuery(''); setLocateInfo(null); }}
-        >
-          Hapus Penunjuk
-        </button>
+        {locateInfo && (
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => { apiRef.current?.clearLocate(); setLocateQuery(''); setLocateInfo(null); }}
+          >
+            Hapus Penunjuk
+          </button>
+        )}
       </form>
       </div>
 
@@ -2094,9 +2098,10 @@ export function initLibrary(container, aisleBooks, postedBooks, cb, apiRef, { in
       // Cocok substring ternormalisasi judul + penulis (semua
       // kata query wajib ada): "Knuth" menemukan buku karyanya
       // walau judul tidak memuat nama itu.
-      const mesh = bookMeshes.find(
-        (m) => bookMatchesLocate(m.userData.book, title),
-      );
+      const foundBook = findLocateBook(bookMeshes.map((m) => m.userData.book), title);
+      const mesh = foundBook
+        ? bookMeshes.find((m) => m.userData.book === foundBook)
+        : null;
       locateTarget = mesh || null;
       guideLine.visible = Boolean(mesh);
       guideGlow.visible = Boolean(mesh);
