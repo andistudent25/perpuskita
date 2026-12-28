@@ -26,7 +26,7 @@ test("harga katalog deterministik dan dalam rentang", () => {
 });
 
 test("tahun tidak masuk akal disembunyikan", () => {
-  assert.equal(saneYear(1922), 1922);
+  assert.equal(saneYear(1922), null); // tanpa kategori klasik: sembunyikan (Knuth)
   assert.equal(saneYear(1200), null);
   assert.equal(saneYear(9999), null);
   assert.equal(saneYear(null), null);

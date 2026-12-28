@@ -61,11 +61,14 @@ export function formatRupiah(n) {
 // mungkin terbit sebelum 1950 — tahun seperti itu dari data katalog
 // (mis. Knuth 1922) disembunyikan. Buku klasik Fiksi/Sastra/Sejarah
 // tetap menampilkan tahun lamanya.
-const MODERN_CATEGORY = /pemrograman|programming|teknologi|technology|sains|science|komputer|computer|informatika|bisnis|business|desain|design/i;
+const CLASSIC_CATEGORY = /fiksi|fiction|sastra|sejarah|history|novel|klasik|classic/i;
 export function saneYear(year, category) {
   const y = Number(year);
   const now = new Date().getFullYear();
   if (!Number.isInteger(y) || y < 1450 || y > now + 1) return null;
-  if (y < 1950 && MODERN_CATEGORY.test(String(category || ''))) return null;
+  // Tahun <1950 hanya ditampilkan untuk kategori klasik yang
+  // jelas; kategori modern/kosong (mis. Knuth 1922 di detail
+  // tanpa kategori) disembunyikan.
+  if (y < 1950 && !CLASSIC_CATEGORY.test(String(category || ''))) return null;
   return y;
 }

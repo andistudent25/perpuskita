@@ -132,7 +132,7 @@ export default function BookDetailPage({ book, initialDetail, onBack, onToast, o
   const priceBefore = discount > 0 && !free
     ? effectivePrice(rawBook, { ...override, discount: 0 })
     : null;
-  const year = saneYear(book.year, book.category);
+  const year = saneYear(book.year, book.category || book._category || book.categoryLabel || detail?.category);
   const authors = (book.authors?.length ? book.authors : detail?.authors) || [];
   const description = isDbBook
     ? (book.description || detail?.description || '')

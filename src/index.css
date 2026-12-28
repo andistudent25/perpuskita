@@ -2751,3 +2751,17 @@ html, body, #root { min-width: 0; }
   width: auto !important; height: auto !important;
   max-width: none !important; max-height: none !important;
 }
+
+/* Audit online 2026-12-27: pseudo-fullscreen di atas header/footer
+   (ancestor .page-enter beranimasi membuat stacking context),
+   HUD penunjuk arah rak tujuan. */
+.room3d-wrap.walk-wrap.pseudo-fullscreen { z-index: 2147483000 !important; }
+body:has(.room3d-wrap.pseudo-fullscreen) .header,
+body:has(.room3d-wrap.pseudo-fullscreen) .footer { display: none !important; }
+.walk-locate-hud {
+  position: absolute; left: 50%; top: 4.2rem; transform: translateX(-50%);
+  z-index: 12; max-width: calc(100% - 1.2rem); box-sizing: border-box;
+  padding: 0.45rem 0.9rem; border-radius: 999px; text-align: center;
+  background: rgba(20, 15, 8, 0.78); color: #ffd24a; font-weight: 700;
+  border: 1px solid rgba(255, 210, 74, 0.65); pointer-events: none;
+}

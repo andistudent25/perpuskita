@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { countCatalog, incompleteSubjects } from '../src/services/catalogCounts.js';
+import { countCatalog, incompleteSubjects, mergeCatalogResults, isCompleteCatalog, parseCatalogCache } from '../src/services/catalogCounts.js';
 
 test('hitungan katalog sama untuk statistik publik dan admin', () => {
   const posted = [
@@ -72,4 +72,26 @@ test('incompleteSubjects menandai subjek <24 dan per-kategori akhir <24', () => 
   const flagged = incompleteSubjects([mk('Pemrograman', 24), mk('Fiksi', 24)], counts);
   assert.deepEqual(flagged, [{ key: 'fiksi', label: 'Fiksi', got: 2 }]);
   assert.deepEqual(incompleteSubjects([mk('Fiksi', 24)]), []);
+});
+
+test('cache katalog lengkap + merge hasil terbanyak', () => {
+  const cats = [{ key: 'fiction', label: 'Fiksi' }, { key: 'business', label: 'Bisnis' }];
+  const full = cats.map((c) => ({ ...c, books: Array.from({ length: 24 }, (_, i) => ({ id: i })) }));
+  assert.equal(isCompleteCatalog(full, cats), true);
+  assert.equal(isCompleteCatalog(full.slice(0, 1), cats), false);
+  const partial = [{ key: 'fiction', label: 'Fiksi', books: [{ id: 1 }] }];
+  const merged = mergeCatalogResults(partial, full);
+  assert.equal(merged.find((r) => r.key === 'fiction').books.length, 24);
+  const raw = JSON.stringify({ date: '2026-12-27', results: full });
+  assert.equal(parseCatalogCache(raw, '2026-12-27').length, 2);
+  assert.equal(parseCatalogCache(raw, '2026-12-28'), null);
+  assert.equal(parseCatalogCache('rusak', '2026-12-27'), null);
+});
+test('buku DB posted tanpa kategori terhitung Koleksi Umum', () => {
+  const counts = countCatalog({ posted: [
+    { id: 'db-1', title: 'AUDIT-LOCAL-20261227 Buku', authors: ['Tim Audit'], category: '' },
+    { id: 'db-2', title: 'Buku Umum', authors: ['A'], category: 'Umum' },
+  ], catalogRows: [], overrides: {} });
+  assert.equal(counts.counts['Koleksi Umum'], 2);
+  assert.equal(counts.countsByNorm['koleksi umum'], 2);
 });

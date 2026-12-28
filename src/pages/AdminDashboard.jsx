@@ -102,6 +102,8 @@ export default function AdminDashboard({ onNavigate, onToast }) {
     }
   };
 
+  useEffect(() => { setQuery(''); setCatPage(0); setModPage(0); }, [section]);
+
   // ---------- Muat data ----------
   const load = useCallback(async (only) => {
     const jobs = {
@@ -272,9 +274,9 @@ export default function AdminDashboard({ onNavigate, onToast }) {
   const shownOrders = (orders || []).filter((o) => match(`${o.buyerName} ${o.email} ${o.status} ${o.id}`));
   const shownProposals = (proposals || []).filter((p) => match(`${p.title} ${p.author} ${p.proposer} ${p.status}`));
   const shownUsers = (users || []).filter((u) => match(`${u.name} ${u.email} ${u.role}`));
-  const shownDbBooks = (books || []).filter((b) => match(`${b.title} ${b.author} ${b.status}`));
+  const shownDbBooks = (books || []).filter((b) => match(`${b.title} ${b.author} ${b.status} ${b.category} ${b.shelf}`));
   const shownCatalog = (catalog || []).filter((b) => match(
-    `${overrides[b.id]?.title_override || b.title} ${(b.authors || []).join(' ')}`,
+    `${overrides[b.id]?.title_override || b.title} ${(b.authors || []).join(' ')} ${b.category || ''}`,
   ));
   const categoryNames = (categories || []).map((c) => c.name);
 
@@ -492,7 +494,7 @@ export default function AdminDashboard({ onNavigate, onToast }) {
       <main className="admin-main" ref={mainPanel} tabIndex={-1}>
         {section === 'notifications' && <h1>Notifikasi</h1>}
         {section !== 'overview' && section !== 'profile' && section !== 'settings' && (
-          <input className="admin-search" placeholder="Cari di daftar ini…"
+          <input key={section} className="admin-search" placeholder="Cari di daftar ini…"
             aria-label="Cari di daftar ini" value={query}
             onChange={(e) => { setQuery(e.target.value); setCatPage(0); setModPage(0); }} />
         )}
@@ -703,7 +705,7 @@ export default function AdminDashboard({ onNavigate, onToast }) {
                             <td style={{ textAlign: 'center' }}>{modPage * 10 + idx + 1}</td>
                             <td>{b.title}</td>
                             <td>{b.author || (b.authors || []).join(', ') || '-'}</td>
-                            <td>{b.shelf || b.category || '-'}</td>
+                            <td>{b.shelf || 'Koleksi Baru'}</td>
                             <td style={{ textAlign: 'center' }}>
                               {b.coverUrl
                                 ? <img loading="lazy" width="36" style={{ display: 'block', margin: '0 auto', borderRadius: '4px' }} src={b.coverUrl} alt="" />
