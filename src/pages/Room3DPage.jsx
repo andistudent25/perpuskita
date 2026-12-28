@@ -140,6 +140,7 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
   const [fps, setFps] = useState(0);
   const [night, setNight] = useState(false);
   const [locateQuery, setLocateQuery] = useState('');
+  const [locateInfo, setLocateInfo] = useState(null);
   const [pos, setPos] = useState({ x: 0, z: 13.5, yaw: Math.PI });
   const [catalogTitles, setCatalogTitles] = useState([]);
   const [overrides, setOverrides] = useState({});
@@ -665,7 +666,8 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
         onSubmit={(e) => {
           e.preventDefault();
           const found = apiRef.current?.locateBook(locateQuery.trim());
-          onToast(found !== null && found !== undefined
+          setLocateInfo(found || null);
+          onToast(found
             ? 'Ikuti garis cahaya kuning ke bukunya '
             : 'Judul tidak ditemukan di rak, coba judul lain');
         }}
@@ -684,7 +686,7 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
         <button
           type="button"
           className="btn btn-ghost"
-          onClick={() => { apiRef.current?.clearLocate(); setLocateQuery(''); }}
+          onClick={() => { apiRef.current?.clearLocate(); setLocateQuery(''); setLocateInfo(null); }}
         >
           Hapus Penunjuk
         </button>
@@ -695,6 +697,20 @@ export default function Room3DPage({ onOpenBook, onToast, onNavigate }) {
         {/* HUD: bidikan, lokasi, petunjuk interaksi */}
         <div className="walk-crosshair" aria-hidden="true" />
         <div className="walk-zone">{zone}{fps > 0 ? ` · ${fps} FPS` : ''}</div>
+        {locateInfo && (() => {
+          const dx = locateInfo.x - pos.x;
+          const dz = locateInfo.z - pos.z;
+          const dist = Math.hypot(dx, dz);
+          let diff = Math.atan2(-dx, -dz) - pos.yaw;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          return (
+            <div className="walk-locate-hud" role="status">
+              <span aria-hidden="true" style={{ display: 'inline-block', transform: `rotate(${-diff}rad)`, fontWeight: 900 }}>↑</span>
+              {' '}{locateInfo.title} · {locateInfo.label || 'rak'} · {dist.toFixed(1)} m
+            </div>
+          );
+        })()}
         {aimLabel && !selected && !adminOpen && (
           <div className="walk-aim">{aimLabel}</div>
         )}
@@ -1869,15 +1885,16 @@ export function initLibrary(container, aisleBooks, postedBooks, cb, apiRef, { in
   scene.add(mapBoard);
 
   // ---------- Penunjuk lokasi buku: garis cahaya + penanda ----------
-  const guideMat = new THREE.LineBasicMaterial({ color: 0xffd24a });
-  const guideGeo = new THREE.BufferGeometry().setFromPoints(
-    [new THREE.Vector3(), new THREE.Vector3()],
+  // Garis cahaya berupa tabung terang (LineBasicMaterial selalu
+  // 1px dan tidak terlihat dari pintu masuk).
+  const guideLine = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.055, 0.055, 1, 10),
+    new THREE.MeshBasicMaterial({ color: 0xffd24a }),
   );
-  const guideLine = new THREE.Line(guideGeo, guideMat);
   guideLine.visible = false;
   scene.add(guideLine);
   const marker = new THREE.Mesh(
-    new THREE.ConeGeometry(0.22, 0.55, 12),
+    new THREE.ConeGeometry(0.34, 0.8, 12),
     new THREE.MeshBasicMaterial({ color: 0xffd24a }),
   );
   marker.rotation.x = Math.PI;
@@ -2064,7 +2081,12 @@ export function initLibrary(container, aisleBooks, postedBooks, cb, apiRef, { in
       locateTarget = mesh || null;
       guideLine.visible = Boolean(mesh);
       marker.visible = Boolean(mesh);
-      return mesh ? mesh.userData.shelfLabel || '' : null;
+      return mesh ? {
+        label: mesh.userData.shelfLabel || '',
+        title: mesh.userData.book.title,
+        x: mesh.position.x,
+        z: mesh.position.z,
+      } : null;
     },
     clearLocate() {
       locateTarget = null;
@@ -2408,10 +2430,15 @@ export function initLibrary(container, aisleBooks, postedBooks, cb, apiRef, { in
     minutePivot.rotation.z = -(now.getMinutes() + now.getSeconds() / 60) * Math.PI / 30;
     // Penunjuk buku mengikuti pemain
     if (locateTarget) {
-      const pts = guideGeo.attributes.position;
-      pts.setXYZ(0, player.pos.x, 0.06, player.pos.z);
-      pts.setXYZ(1, locateTarget.position.x, 0.06, locateTarget.position.z);
-      pts.needsUpdate = true;
+      const from = new THREE.Vector3(player.pos.x, 0.09, player.pos.z);
+      const to = new THREE.Vector3(locateTarget.position.x, 0.09, locateTarget.position.z);
+      const dir = to.clone().sub(from);
+      const len = Math.max(dir.length(), 0.001);
+      guideLine.position.copy(from).add(to).multiplyScalar(0.5);
+      guideLine.scale.set(1, len, 1);
+      guideLine.quaternion.setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0), dir.normalize(),
+      );
       marker.position.set(
         locateTarget.position.x,
         locateTarget.position.y + 0.85 + Math.sin(t * 3.2) * 0.12,

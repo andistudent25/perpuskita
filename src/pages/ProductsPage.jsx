@@ -28,6 +28,7 @@ import {
 } from '../services/db.js';
 import { effectivePrice, isFreeBook, formatRupiah, saneYear } from '../services/pricing.js';
 import { matchesBookSearch, sortBySearchRelevance } from '../services/bookSearch.js';
+import { fetchSharedCatalog } from '../services/catalog.js';
 
 // Dipertahankan untuk pemakai lama (mis. Perpustakaan 3D).
 export { isFreeBook };
@@ -227,11 +228,10 @@ export default function ProductsPage({ onOpenBook, onToast, onNavigate }) {
         byKey.set(chip.key, { ...chip, dbNames: [...chip.dbNames] });
       }
     };
-    if (dbCategories.length) {
-      dbCategories.forEach((row) => addChip(chipForName(row.name)));
-    } else {
-      DEFAULT_CHIPS.forEach(addChip);
-    }
+    // Chip subjek tetap selalu tampil (termasuk Bisnis/Seni)
+    // walau kategori database tidak memuatnya / katalog sebagian.
+    DEFAULT_CHIPS.forEach(addChip);
+    dbCategories.forEach((row) => addChip(chipForName(row.name)));
     dbBooks.forEach((book) => {
       const name = norm(book.category);
       const represented = [...byKey.values()].some(
@@ -339,16 +339,10 @@ export default function ProductsPage({ onOpenBook, onToast, onNavigate }) {
       } else if (categoryKey === 'all') {
         // Semua kategori: ambil tiap subjek sekali, tandai kategorinya,
         // dedupe judul+penulis terjadi di `shown`.
-        const subjectChips = chips.filter((chip) => chip.subject);
-        const settled = await Promise.allSettled(subjectChips.map(async (chip) => {
-          const rows = chip.subject === 'science'
-            ? await searchBooks('subject:science', 24, { signal: request.signal })
-            : await fetchBooksBySubject(chip.subject, 24, { signal: request.signal });
-          return rows.map((book) => ({ ...book, _category: chip.label }));
-        }));
-        const ok = settled.filter((r) => r.status === 'fulfilled');
-        if (!ok.length) throw settled[0]?.reason || new Error('Katalog belum dapat dimuat.');
-        data = ok.flatMap((r) => r.value);
+        // Satu sumber katalog bersama Statistik/admin: retry
+        // backoff + cache lengkap, bukan ambil sendiri-sendiri.
+        const shared = await fetchSharedCatalog();
+        data = shared.catalogRows.map((book) => ({ ...book, _category: book.category }));
       } else if (selectedSubject === 'science') {
         data = await searchBooks('subject:science', 24, { signal: request.signal });
       } else {
