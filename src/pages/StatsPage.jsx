@@ -185,6 +185,15 @@ export default function StatsPage() {
                 max={Math.max(...stats.perCategory.map((x) => x.value), 1)}
               />
             ))}
+            <ul className="stat-legend" aria-label="Legenda kategori">
+              {stats.perCategory.map((s, i) => (
+                <li key={s.label}>
+                  <span className={`stat-legend-dot stat-legend-${i % 7}`} aria-hidden="true" />
+                  {s.label}: {s.value} buku
+                  {stats.total ? ` (${Math.round((s.value / stats.total) * 100)}%)` : ''}
+                </li>
+              ))}
+            </ul>
           </section>
 
           <section className="card-form stat-section">

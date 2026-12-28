@@ -4,8 +4,8 @@
 // ============================================================
 import { useState } from 'react';
 
-export default function SearchBar({ onSearch }) {
-  const [keyword, setKeyword] = useState('');
+export default function SearchBar({ onSearch, initialKeyword = '' }) {
+  const [keyword, setKeyword] = useState(initialKeyword);
 
   function handleSubmit(e) {
     e.preventDefault(); // cegah halaman reload

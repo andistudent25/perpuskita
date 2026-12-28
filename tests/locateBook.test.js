@@ -23,3 +23,10 @@ test('cari rak abaikan aksen dan tanda baca', () => {
   assert.equal(findLocateBook([knuth, book], 'Knuth'), knuth);
   assert.equal(findLocateBook([knuth], 'tidak ada'), null);
 });
+
+test('judul persis menang skor atas parsial', () => {
+  const exact = { title: 'Dasar Pemrograman Java', authors: ['Tim'] };
+  const partial = { title: 'Dasar Pemrograman Java Lanjutan', authors: ['Tim'] };
+  assert.equal(findLocateBook([partial, exact], 'Dasar Pemrograman Java'), exact);
+  assert.equal(findLocateBook([partial, exact], 'pemrograman java'), partial);
+});

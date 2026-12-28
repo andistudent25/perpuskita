@@ -222,7 +222,7 @@ export function BookReader({ book, description, autoOpen = false, onNeedLogin, o
               pageFlipSound();
               setFlipped((f) => Math.min(leaves.length, f + 1));
             }}
-            disabled={flipped >= leaves.length}
+            disabled={totalLeaves <= 1 || flipped >= leaves.length}
           >
             Berikutnya ›
           </button>

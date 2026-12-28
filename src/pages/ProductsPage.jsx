@@ -199,10 +199,20 @@ export default function ProductsPage({ onOpenBook, onToast, onNavigate }) {
   const [books, setBooks] = useState([]); // buku Open Library
   const [status, setStatus] = useState('loading');
   const [errorMsg, setErrorMsg] = useState('');
-  const [categoryKey, setCategoryKey] = useState('all');
-  const [keyword, setKeyword] = useState('');
-  const [filter, setFilter] = useState('semua'); // semua | gratis | berbayar
-  const [sort, setSort] = useState('relevan');
+  const savedState = (() => {
+    try { return JSON.parse(sessionStorage.getItem('perpuskita-products-state') || '{}'); }
+    catch { return {}; }
+  })();
+  const [categoryKey, setCategoryKey] = useState(savedState.categoryKey || 'all');
+  const [keyword, setKeyword] = useState(savedState.keyword || '');
+  const [filter, setFilter] = useState(savedState.filter || 'semua'); // semua | gratis | berbayar
+  const [sort, setSort] = useState(savedState.sort || 'relevan');
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('perpuskita-products-state',
+        JSON.stringify({ categoryKey, keyword, filter, sort }));
+    } catch { /* abaikan */ }
+  }, [categoryKey, keyword, filter, sort]);
   const requests = useRef(null);
   if (!requests.current) requests.current = createLatestRequest();
 
@@ -493,7 +503,7 @@ export default function ProductsPage({ onOpenBook, onToast, onNavigate }) {
         dibaca, yang <strong>berbayar</strong> bisa dibeli setelah masuk akun.
       </p>
 
-      <SearchBar onSearch={setKeyword} />
+      <SearchBar onSearch={setKeyword} initialKeyword={keyword} />
       {keyword && (
         <p className="search-note">
           Hasil pencarian untuk “{keyword}”.{' '}
@@ -555,6 +565,8 @@ export default function ProductsPage({ onOpenBook, onToast, onNavigate }) {
               color: '#f3e9c8',
               fontWeight: 700,
               cursor: 'pointer',
+              minWidth: '9.5rem',
+              maxWidth: '100%',
             }}
           >
             {SORT_OPTIONS.map(([value, label]) => (
@@ -578,7 +590,8 @@ export default function ProductsPage({ onOpenBook, onToast, onNavigate }) {
         <>
           <p className="search-note" role="status">
             Menampilkan {shown.length} buku
-            {keyword ? ` untuk “${keyword}”` : categoryKey === 'all' ? ' dari semua kategori' : ` pada kategori ${selectedChip.label}`}.
+            {keyword ? ` untuk “${keyword}”` : categoryKey === 'all' ? ' dari semua kategori' : ` pada kategori ${selectedChip.label}`}
+            {filter === 'gratis' ? ' · filter harga: Gratis' : filter === 'berbayar' ? ' · filter harga: Berbayar' : ' · filter harga: Semua'}.
           </p>
           {/* Kolom dibatasi maks 220px (pola Favorit): hasil tunggal
               tidak melebar penuh; min() menjaga layar sempit. */}

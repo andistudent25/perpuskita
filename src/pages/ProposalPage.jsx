@@ -106,6 +106,7 @@ export default function ProposalPage({ onToast, onCreated }) {
         </div>
       ) : (
         <form className="card-form" onSubmit={handleSubmit}>
+          <fieldset disabled={!user || status === 'sending'} style={{ border: 0, margin: 0, padding: 0, display: 'grid', gap: 'inherit' }}>
           <label>
             Judul buku *
             <input name="judul" value={form.judul} onChange={handleChange} placeholder="Judul buku yang diusulkan" />
@@ -146,6 +147,7 @@ export default function ProposalPage({ onToast, onCreated }) {
           >
             {status === 'sending' ? 'Mengirim…' : 'Kirim Usulan'}
           </button>
+          </fieldset>
         </form>
       )}
     </main>
